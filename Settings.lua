@@ -94,7 +94,7 @@ ns.OpenConfig = function()
     Check("Lock", "Lock window position", -140, function() return ns.db.locked end, function(v) ns.db.locked = v end)
     Check("Pickable", "Only herbs my Herbalism can pick", -168, function() return ns.db.onlyPickable end,
         function(v) ns.db.onlyPickable = v; ns.Refresh() end)
-    Check("Extras", "Count extras (Swiftthistle, Wildvine) in a node", -196, function() return ns.db.extras end,
+    Check("Extras", "Count secondaries (Swiftthistle, Black Lotus...)", -196, function() return ns.db.extras end,
         function(v) ns.db.extras = v; ns.Refresh() end)
     Check("NodeTips", "Value and rank on herb node tooltips", -224, function() return ns.db.nodeTips ~= false end,
         function(v) ns.db.nodeTips = v end)
@@ -175,6 +175,11 @@ ns.UpdateMinimapButton = function()
                     GameTooltip:AddDoubleLine(ItemName(i.herb.id), Money(i.node), 1, 1, 1, 1, 1, 1)
                 end
             end
+            local inv = ns.Inventory()
+            if inv.total > 0 then
+                GameTooltip:AddLine(" ")
+                GameTooltip:AddDoubleLine("Herbs on you", Money(inv.total), 0.8, 0.8, 0.8, 1, 1, 1)
+            end
             local map = ns.CurrentZone()
             local s = map and ns.ZONES[map] and ns.ZoneSummary(map)
             if s and s.best then
@@ -239,7 +244,7 @@ StaticPopupDialogs["HERBSCOUT_FORGET"] = {
     timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
 }
 
-local HELP = "/herbscout [show | hide | here | all | zones | top | find <herb> | scan | config | forget | debug]"
+local HELP = "/herbscout [show | hide | here | all | zones | top | bags | find <herb> | scan | config | forget | debug]"
 
 SLASH_HERBSCOUT1 = "/herbscout"
 SLASH_HERBSCOUT2 = "/herbs"
@@ -256,6 +261,14 @@ SlashCmdList["HERBSCOUT"] = function(input)
         ns.db.hidden = false
         ns.SetView(cmd)
         ns.ToggleWindow(true)
+    elseif cmd == "bags" or cmd == "worth" then
+        ns.Invalidate()
+        local inv = ns.Inventory()
+        if #inv.items == 0 then print_("No herbs in your bags or bank."); return end
+        for _, x in ipairs(inv.items) do
+            print_(string.format("  %s x%d  %s", ItemName(x.id), x.count, x.price and Money(x.value) or "no price"))
+        end
+        print_("Herbs in your bags and bank: " .. Money(inv.total) .. (inv.unpriced > 0 and " (some have no price)" or ""))
     elseif cmd == "top" or cmd == "best" then
         PrintTop()
     elseif cmd == "find" or cmd == "where" then

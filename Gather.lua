@@ -54,7 +54,9 @@ local function ReadLoot()
     for slot = 1, n do
         local id, qty = SlotItem(slot)
         if id then
-            if ns.HerbByItem[id] or ns.EXTRAS[id] then items[id] = (items[id] or 0) + qty end
+            -- everything the node gives: its herb, and any secondary (Swiftthistle, a Black Lotus, the herbs
+            -- WoW Forever added...), so what a node is worth counts them all
+            items[id] = (items[id] or 0) + qty
             if ns.HerbByItem[id] and not node then node = ns.HerbByItem[id] end
             if GetLootSourceInfo and not source then
                 local ok, guid = pcall(GetLootSourceInfo, slot)

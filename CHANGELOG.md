@@ -2,6 +2,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH.
 
+## 0.3.0
+
+- **Secondaries.** Everything a herb node gives you is learned, not just Swiftthistle and Wildvine: a Black Lotus out of another node, the herbs WoW Forever added (Stranglevine, Rosecap...), anything. Each counts in what that herb's node is worth, at its auction house price. A secondary you've had counts over at least 20 nodes, so one lucky drop in your first few nodes doesn't count as one in every node. The list shows the icons of a herb's most valuable secondaries after its name; its tooltip lists them all, with how often they come and what they add to a node.
+- **What your herbs are worth.** Under the list, the value of every herb and secondary in your bags and bank; hover it for each one. A herb's tooltip gives its own, and the minimap tooltip the total. `/herbscout bags` prints it all.
+- The setting "Count extras in a node" is now "Count secondaries".
+
 ## 0.2.1
 
 - Fixed the node tooltip flashing and going away. The line is now added from the game's own tooltip post-call for world objects, and right after GatherMate2's pins and the minimap set their text, and Herb Scout never shows the tooltip itself.

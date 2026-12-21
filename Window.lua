@@ -67,6 +67,42 @@ local function Verdict(e)
     return "|cffffffff", "worth it"
 end
 
+-- an item's name in its quality colour
+local function QualityName(id, q)
+    local name = ItemName(id)
+    local hex
+    if q and C_Item and C_Item.GetItemQualityColor then
+        local ok, _, _, _, h = pcall(C_Item.GetItemQualityColor, q)
+        if ok and type(h) == "string" then hex = h end
+    end
+    if not hex and q and GetItemQualityColor then
+        local ok, _, _, _, h = pcall(GetItemQualityColor, q)
+        if ok and type(h) == "string" then hex = h end
+    end
+    return hex and ("|c" .. hex .. name .. "|r") or name
+end
+
+-- how often a node gives it: "1.2 a node", "15% of nodes", "1 in 40 nodes"
+local function Often(rate)
+    if rate >= 1 then return string.format("%.1f a node", rate) end
+    if rate >= 0.1 then return math.floor(rate * 100 + 0.5) .. "% of nodes" end
+    return "1 in " .. math.floor(1 / rate + 0.5) .. " nodes"
+end
+
+-- small icons of a herb's secondaries worth the most, after its name in the list
+local function ExtraIcons(i)
+    local out, n = "", 0
+    for _, x in ipairs(i.extras or {}) do
+        if x.price and n < 3 then
+            out = out .. " |T" .. ItemIcon(x.id) .. ":12:12|t"
+            n = n + 1
+        end
+    end
+    return out
+end
+
+local BagsTooltip
+
 local function Levels(map)
     local lv = ns.ZONES[map]
     return lv and (GREY .. "  " .. lv[2] .. "-" .. lv[3] .. "|r") or ""
@@ -151,8 +187,16 @@ local function HerbTooltip(row, i, e, map)
     Line("Herbs per node", string.format("%.1f", i.yield))
     Note(i.learned and string.format("Learned from the %d nodes you've picked.", i.nodesPicked)
         or string.format("A typical node, until you've picked %d (%d so far).", ns.LEARN_AFTER, i.nodesPicked))
-    for _, x in ipairs(i.extras or {}) do
-        Line(ItemName(x.id), string.format("%d%% of nodes, %s", math.floor(x.rate * 100 + 0.5), Money(x.price)))
+    if #(i.extras or {}) > 0 then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Its nodes also give", ACCENT[1], ACCENT[2], ACCENT[3])
+        for _, x in ipairs(i.extras) do
+            Line(QualityName(x.id, x.quality), Often(x.rate) .. (x.price and ("  " .. GREY .. "worth|r " .. Money(x.value)) or ""))
+        end
+        if i.learnedExtras then
+            Note(string.format("Secondaries you've had count over at least %d nodes, so one lucky drop doesn't count "
+                .. "as one in every node.", ns.RARE_OVER))
+        end
     end
     if i.node then Line("A node is worth", Money(i.node) .. ((ns.db.extras or #(i.extras or {}) == 0) and "" or " (herb only)")) end
 
@@ -165,7 +209,9 @@ local function HerbTooltip(row, i, e, map)
         if l.rate then Line("Sells", SellsText(l)) end
         if l.live > 0 then Line("Up now", tostring(l.live)) end
     end
-    if i.have and i.have > 0 then Line("In your bags and bank", tostring(i.have)) end
+    if i.have and i.have > 0 then
+        Line("In your bags and bank", i.have .. (i.haveValue and ("  " .. GREY .. "worth|r " .. Money(i.haveValue)) or ""))
+    end
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine("Click: where it grows", 0.5, 0.5, 0.5)
     if map then GameTooltip:AddLine("Shift-click: waypoints to its nodes in " .. ZoneName(map), 0.5, 0.5, 0.5) end
@@ -210,6 +256,25 @@ local function AreaTooltip(row, s)
     end
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine("Click: its herbs. Shift-click: open the map", 0.5, 0.5, 0.5)
+    GameTooltip:Show()
+end
+
+-- the herbs in your bags and bank, each with what it's worth
+BagsTooltip = function(owner)
+    local inv = ns.Inventory()
+    GameTooltip:SetOwner(owner, "ANCHOR_TOPRIGHT")
+    GameTooltip:AddLine("Herbs in your bags and bank", ACCENT[1], ACCENT[2], ACCENT[3])
+    if #inv.items == 0 then
+        Note("None.")
+    else
+        for _, x in ipairs(inv.items) do
+            GameTooltip:AddDoubleLine("|T" .. ItemIcon(x.id) .. ":14:14|t " .. QualityName(x.id, ns.Quality(x.id))
+                .. GREY .. " x" .. x.count .. "|r", x.price and Money(x.value) or (GREY .. "no price|r"), 1, 1, 1, 1, 1, 1)
+        end
+        GameTooltip:AddLine(" ")
+        Line("Total", Money(inv.total))
+        if inv.unpriced > 0 then Note("Herbs with no price aren't in the total.") end
+    end
     GameTooltip:Show()
 end
 
@@ -390,7 +455,15 @@ ns.BuildWindow = function()
         rows[i] = row
     end
     ui.footer = Text(ui); ui.footer:SetPoint("BOTTOMLEFT", PAD, 8); ui.footer:SetTextColor(0.5, 0.52, 0.58)
-    ui.footer:SetWidth(W - PAD * 2)
+    ui.footer:SetWidth(W - PAD * 2 - 150)
+    if ui.footer.SetWordWrap then ui.footer:SetWordWrap(false) end
+
+    -- what the herbs in your bags and bank are worth; hover for each one
+    ui.bags = CreateFrame("Button", nil, ui)
+    ui.bags:SetSize(150, 14); ui.bags:SetPoint("BOTTOMRIGHT", -PAD, 7)
+    ui.bags.text = Text(ui.bags); ui.bags.text:SetAllPoints(); ui.bags.text:SetJustifyH("RIGHT")
+    ui.bags:SetScript("OnEnter", function(self) BagsTooltip(self) end)
+    ui.bags:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     ui:EnableMouseWheel(true)
     ui:SetScript("OnMouseWheel", function(_, delta)
@@ -476,11 +549,11 @@ local function DrawHerb(row, l)
     if e then
         local color = Verdict(e)
         dim = color == GREY
-        row.name:SetText(color .. name .. "|r")
+        row.name:SetText(color .. name .. "|r" .. ExtraIcons(i))
         local s = ns.ZoneSummary(l.map)
         row.cols.skill:SetText(s.guess and (GREY .. "?|r") or (GREY .. math.floor(e.share * 100 + 0.5) .. "%|r"))
     else
-        row.name:SetText(dim and (GREY .. name .. "|r") or name)
+        row.name:SetText((dim and (GREY .. name .. "|r") or name) .. ExtraIcons(i))
         row.cols.skill:SetText(skill and skill < h.skill and (RED .. h.skill .. "|r") or (GREY .. h.skill .. "|r"))
     end
     row.icon:SetAlpha(dim and 0.5 or 1)
@@ -557,11 +630,13 @@ ns.RefreshWindow = function()
         end
     end
     local hint
-    if view == "here" then hint = "Green: go for it. Grey: skip. Shift-click a herb for waypoints to its nodes here."
-    elseif view == "zones" then hint = "Click a zone for its herbs. Shift-click it for its map."
-    else hint = selected and "Click a zone for its map; Shift-click for waypoints to the nodes."
-        or "Click a herb for where it grows. Click a column to sort by it." end
+    if view == "here" then hint = "Green: go for it. Grey: skip. Shift-click: waypoints."
+    elseif view == "zones" then hint = "Click a zone for its herbs, Shift-click for its map."
+    else hint = selected and "Click a zone for its map, Shift-click for waypoints."
+        or "Click a herb for where it grows, a column to sort." end
     ui.footer:SetText((#lines > MAX_ROWS and "Scroll for more. " or "") .. hint)
+    local inv = ns.Inventory()
+    ui.bags.text:SetText(inv.total > 0 and (GREY .. "On you|r " .. Coins(inv.total)) or "")
     ui:SetHeight(TOP + shown * ROW_H + 26)
 end
 

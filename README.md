@@ -45,7 +45,7 @@ The minimap button's tooltip lists the five best herbs to farm now, and the best
 | **Skill** | Herbalism needed to pick it; red if yours is too low. |
 | **Price** | Auctionator's latest auction house price for one. `~` means the auction house hasn't seen it and the price is what it sold for in your Auction Ledger. |
 | **Trend** | The price now against its usual price: the median of the earlier days in the last 14, so one odd day doesn't swing it. Green when it's up, red when it's down. |
-| **Per node** | What one node is worth: the herbs a node gives on average at that price, plus extras some nodes give (Swiftthistle from Mageroyal and Briarthorn, Wildvine from Purple Lotus). |
+| **Per node** | What one node is worth: the herbs a node gives on average at that price, plus its secondaries (see below). Icons after a herb's name are its most valuable secondaries. |
 | **Sells** | From Auction Ledger: the share of your herbs posted in the last 30 days that sold. A high price that never sells isn't worth much. |
 | **Have** | How many you have in your bags and bank. |
 
@@ -55,9 +55,17 @@ Hover a herb for the details: the price, the usual price, low and high, how many
 
 Click a herb to list its zones beneath it, with each zone's level range: zones you've **picked** it in and zones where GatherMate2 has **nodes on the map** come first, then the rest from a starting list. The zone you're in is green. Click a zone to open its map; Shift-click it for a TomTom waypoint on each of GatherMate2's nodes of that herb there (up to 30). Without TomTom, the game's own map pin goes on one of them.
 
+## Secondaries
+
+Some nodes give more than their herb: Swiftthistle from Mageroyal and Briarthorn, Wildvine from Purple Lotus, and on WoW Forever rarer ones (a Black Lotus, Stranglevine, Rosecap...). Herb Scout learns every item a node gives you and adds each to what that herb's node is worth: how often it comes times its auction house price. Swiftthistle and Wildvine start from a typical rate; anything else counts from the first one you get, but spread over at least 20 nodes, so one lucky drop in your first few nodes doesn't count as one in every node. A herb's tooltip lists its secondaries, how often they come ("15% of nodes", "1 in 40 nodes") and what they add. The setting "Count secondaries" leaves them out.
+
+## What your herbs are worth
+
+Under the list, **On you** is what the herbs and secondaries in your bags and bank are worth at their prices. Hover it for each one. A herb's tooltip gives its own, and the minimap button's tooltip the total. `/herbscout bags` prints it in chat.
+
 ## What it learns
 
-As you pick herbs, Herb Scout counts what each node gives you. After 5 nodes of a herb it uses what you actually got instead of a typical 1.6 per node, and the same for the extras. It also notes the zone of each node, which is how zones that aren't on the starting list show up. `/herbscout forget` clears all of it.
+As you pick herbs, Herb Scout counts what each node gives you. After 5 nodes of a herb it uses what you actually got instead of a typical 1.6 per node, and the same for Swiftthistle and Wildvine; other secondaries as above. It also notes the zone of each node, which is how zones that aren't on the starting list show up. `/herbscout forget` clears all of it.
 
 A node is a loot window from an object (not a mob or a chest) with a herb in it, or a loot window right after Herb Gathering.
 
@@ -65,10 +73,11 @@ A node is a loot window from an object (not a mob or a chest) with a herb in it,
 
 - `/herbscout` shows or hides the window. `/herbscout show` and `/herbscout hide` do one or the other.
 - `/herbscout here`, `/herbscout all` and `/herbscout zones` open the window on that view.
+- `/herbscout bags` prints the herbs in your bags and bank and what they're worth.
 - `/herbscout top` prints the five herbs you can pick that are worth the most per node, with the best zone for each.
 - `/herbscout find <herb>` opens All with that herb's zones, e.g. `/herbscout find kingsblood`.
 - `/herbscout scan` searches the auction house for every herb (it must be open).
-- `/herbscout config` opens the settings: size, background, locking the window, only herbs you can pick, counting extras in a node, the node tooltips, the minimap button, and opening with the auction house.
+- `/herbscout config` opens the settings: size, background, locking the window, only herbs you can pick, counting secondaries in a node, the node tooltips, the minimap button, and opening with the auction house.
 - `/herbscout forget` forgets the herbs per node and the zones you've picked in.
 - `/herbscout debug` prints the version, your Herbalism, which of the other addons it found, how many herbs are priced and how many nodes it has learned from. Handy for bug reports.
 

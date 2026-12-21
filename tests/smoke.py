@@ -277,6 +277,30 @@ check("herbs per node learned after five", learned.learned and math.abs(learned.
 check("extra rate learned", math.abs(ns.Yield(ns.HerbByItem[785], 2452) - 0.2) < 0.001)
 check("picked zone shows first", ns.Zones(ns.HerbByItem[785])[1].map == 1437)
 
+-- a rare secondary: a Black Lotus out of a Kingsblood node counts, but over at least 20 nodes
+prices[13468] = 100000
+GetLootSourceInfo = function(i) return loot[i].guid end
+loot = { { id = 3356, qty = 1, guid = "GameObject-0-1-2-3-4-77" }, { id = 13468, qty = 1, guid = "GameObject-0-1-2-3-4-77" } }
+fire("LOOT_OPENED")
+ns.Invalidate()
+check("secondary learned from the node", HerbScoutDB.learned[3356].items[13468] == 1)
+check("rare secondary spread over 20 nodes", math.abs(ns.Yield(KB, 13468) - 0.05) < 1e-9)
+local kb2 = ns.Info(KB)
+check("secondary in what a node is worth", math.abs(kb2.node - (1.6 * 5000 + 0.05 * 100000)) < 0.01)
+check("secondary listed with its value", kb2.extras[1].id == 13468 and math.abs(kb2.extras[1].value - 5000) < 0.01 and kb2.learnedExtras)
+HerbScoutDB.extras = false; ns.Invalidate()
+check("secondaries can be left out", math.abs(ns.Info(KB).node - 1.6 * 5000) < 0.01)
+HerbScoutDB.extras = true; ns.Invalidate()
+
+-- the herbs you carry, and what they're worth
+bags[2452] = 3; bags[13468] = 1; bags[99999] = 0
+ns.Invalidate()
+local inv = ns.Inventory()
+check("inventory: every herb and secondary you carry", #inv.items == 3)
+check("inventory: total", inv.total == 12 * 5000 + 3 * 1000 + 100000)
+check("inventory: most valuable first", inv.items[1].id == 13468)
+check("herb's own bag value", ns.Info(KB).haveValue == 60000)
+
 -- the views
 local function rowsWith(field) local n = 0 for _, f in ipairs(frames) do local ln = rawget(f, "line"); if ln and ln[field] and rawget(f, "_shown") ~= false then n = n + 1 end end return n end
 ns.ToggleWindow(true)
@@ -317,6 +341,7 @@ end
 check("herb row and zone row drawn", herbRow ~= nil and zoneRow ~= nil)
 tipLines = {}
 herbRow:GetScript("OnEnter")(herbRow)
+check("tooltip: secondaries", tipHas("Its nodes also give") and tipHas("1 in 20 nodes"))
 check("tooltip: price, average, node, sales", tipHas("Auction house price") and tipHas("Usual price (14 days)")
   and tipHas("A node is worth") and tipHas("Sold = 60") and tipHas("In your bags and bank = 12"))
 tipLines = {}
@@ -329,7 +354,16 @@ zoneRow:GetScript("OnClick")(zoneRow)
 shift = false
 check("shift-click adds TomTom waypoints", #waypoints == 2 and waypoints[1][1] == 1424)
 
+-- the bag value under the list
+check("bag value shown", (rawget(ns.ui.bags.text, "_text") or ""):find("On you", 1, true) ~= nil)
+tipLines = {}
+ns.ui.bags:GetScript("OnEnter")(ns.ui.bags)
+check("bag tooltip lists each herb and the total", tipHas("x12") and tipHas("Total"))
+
 -- slash commands
+clearLines()
+SlashCmdList.HERBSCOUT("bags")
+check("/herbscout bags", sawLine("Herbs in your bags and bank"))
 clearLines()
 SlashCmdList.HERBSCOUT("top")
 check("/herbscout top", sawLine("Worth farming now") and sawLine("Kingsblood"))

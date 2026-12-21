@@ -164,12 +164,55 @@ end
 ---------------------------------------------------------------------------
 -- What a node is worth
 ---------------------------------------------------------------------------
--- herbs of an item per node of herb h: learned once you've picked enough of them, else the default
+-- how many of an item a node of herb h gives, on average; true when it's learned from your own picking.
+--   the herb itself, and the extras every such node can give (Swiftthistle...): learned once you've picked
+--     LEARN_AFTER nodes, a typical number until then
+--   any other secondary a node gave you (a Black Lotus, the herbs WoW Forever added...): what you got, but over at
+--     least RARE_OVER nodes, so one lucky drop in your first few nodes doesn't count as one in every node
+local RARE_OVER = 20
 local function Yield(h, item)
     local l = ns.db.learned[h.id]
-    if l and (l.nodes or 0) >= LEARN_AFTER then return (l.items and l.items[item] or 0) / l.nodes, true end
-    if item == h.id then return DEFAULT_YIELD, false end
-    return (h.extra and h.extra[item]) or 0, false
+    local nodes = l and l.nodes or 0
+    local got = l and l.items and l.items[item] or 0
+    local default = item == h.id and DEFAULT_YIELD or (h.extra and h.extra[item])
+    if default then
+        if nodes >= LEARN_AFTER then return got / nodes, true end
+        return default, false
+    end
+    if got == 0 then return 0, false end
+    return got / math.max(nodes, RARE_OVER), true
+end
+
+-- the items besides the herb that a node of herb h gives: the listed extras and every secondary it gave you
+local function ExtraItems(h)
+    local ids, seen = {}, {}
+    for id in pairs(h.extra or {}) do if not seen[id] then seen[id] = true; ids[#ids + 1] = id end end
+    local l = ns.db.learned[h.id]
+    for id in pairs(l and l.items or {}) do
+        if id ~= h.id and not seen[id] then seen[id] = true; ids[#ids + 1] = id end
+    end
+    return ids
+end
+
+-- an item's quality (0 poor ... 4 epic), when the game has it
+local function Quality(id)
+    if C_Item and C_Item.GetItemQualityByID then
+        local ok, q = pcall(C_Item.GetItemQualityByID, id)
+        if ok and type(q) == "number" then return q end
+    end
+    local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if get then
+        local ok, _, _, q = pcall(get, id)
+        if ok and type(q) == "number" then return q end
+    end
+    return nil
+end
+
+local function Count(id)
+    if not GetItemCount then return 0 end
+    local ok, n = pcall(GetItemCount, id, true)
+    n = ok and Plain(n)
+    return type(n) == "number" and n or 0
 end
 
 -- the price used for an item: the auction house's, else what it sold for in your ledger
@@ -197,22 +240,24 @@ local function Info(h)
     i.yield, i.learned = Yield(h, h.id)
     local l = ns.db.learned[h.id]
     i.nodesPicked = l and l.nodes or 0
-    if i.price then
-        i.node = i.yield * i.price
-        i.extras = {}
-        for id in pairs(ns.EXTRAS) do
-            local rate = Yield(h, id)
-            if rate > 0 then
-                local p = UnitPrice(id)
-                i.extras[#i.extras + 1] = { id = id, rate = rate, price = p }
-                if p and ns.db.extras then i.node = i.node + rate * p end
-            end
+    -- the secondaries: { id, rate = per node, price, value = rate x price, quality, listed = a known extra }
+    i.extras = {}
+    i.extraValue = 0
+    for _, id in ipairs(ExtraItems(h)) do
+        local rate = Yield(h, id)
+        if rate > 0 then
+            local p = UnitPrice(id)
+            local x = { id = id, rate = rate, price = p, value = p and rate * p or 0, quality = Quality(id),
+                listed = (h.extra and h.extra[id]) ~= nil }
+            i.extras[#i.extras + 1] = x
+            if not x.listed then i.learnedExtras = true end
+            if p and ns.db.extras then i.extraValue = i.extraValue + x.value end
         end
     end
-    if GetItemCount then
-        local ok, n = pcall(GetItemCount, h.id, true)
-        i.have = ok and Plain(n) or nil
-    end
+    table.sort(i.extras, function(a, b) return a.value > b.value end)
+    if i.price then i.node = i.yield * i.price + i.extraValue end
+    i.have = Count(h.id)
+    if i.price then i.haveValue = i.have * i.price end
     local skill = ns.char and ns.char.skill
     i.canPick = skill ~= nil and skill >= h.skill
     cache[h] = i
@@ -341,8 +386,35 @@ local function RankIn(h, map)
     for _, e in ipairs(s.herbs) do if e.info.herb == h then return e, s end end
 end
 
+-- the herbs in your bags and bank, and what they're worth: every herb, the listed extras, and every secondary a
+-- node ever gave you. { total, items = { { id, count, price, value } } (most valuable first), unpriced = count }
+local inventory
+local function Inventory()
+    if inventory then return inventory end
+    local ids, seen = {}, {}
+    local function Add(id) if not seen[id] then seen[id] = true; ids[#ids + 1] = id end end
+    for _, h in ipairs(ns.HERBS) do Add(h.id) end
+    for id in pairs(ns.EXTRAS) do Add(id) end
+    for _, l in pairs(ns.db.learned) do for id in pairs(l.items or {}) do Add(id) end end
+    local t = { total = 0, items = {}, unpriced = 0 }
+    for _, id in ipairs(ids) do
+        local n = Count(id)
+        if n > 0 then
+            local p = UnitPrice(id)
+            local v = p and n * p or 0
+            t.items[#t.items + 1] = { id = id, count = n, price = p, value = v }
+            t.total = t.total + v
+            if not p then t.unpriced = t.unpriced + 1 end
+        end
+    end
+    table.sort(t.items, function(a, b) return a.value > b.value end)
+    inventory = t
+    return t
+end
+
 -- forget what was worked out, so the next look reads everything again
 local function Invalidate()
+    inventory = nil
     wipe(cache)
     wipe(zoneCache)
     gm = nil
@@ -351,5 +423,6 @@ end
 ns.Price, ns.Age, ns.History, ns.Scan, ns.Ledger, ns.LedgerReady = Price, Age, History, Scan, Ledger, LedgerReady
 ns.GMReady, ns.GMCounts, ns.NodeSpots, ns.DecodeCoord, ns.Yield, ns.UnitPrice = GMReady, GMCounts, NodeSpots, DecodeCoord, Yield, UnitPrice
 ns.ZoneSummary, ns.ZoneRanking, ns.RankIn = ZoneSummary, ZoneRanking, RankIn
+ns.Inventory, ns.ExtraItems, ns.Quality, ns.RARE_OVER = Inventory, ExtraItems, Quality, RARE_OVER
 ns.Info, ns.Zones, ns.List, ns.Invalidate, ns.API, ns.LEARN_AFTER, ns.TREND_DAYS, ns.LEDGER_DAYS =
     Info, Zones, List, Invalidate, API, LEARN_AFTER, TREND_DAYS, LEDGER_DAYS

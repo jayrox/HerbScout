@@ -1,0 +1,13 @@
+package-as: HerbScout
+
+manual-changelog:
+  filename: RELEASE_CHANGELOG.md
+  markup-type: markdown
+
+ignore:
+  - media
+  - release
+  - tools
+  - tests
+  - .github
+  - .gitignore

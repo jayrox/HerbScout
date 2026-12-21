@@ -1,0 +1,170 @@
+-- Herb Scout
+-- Which herbs are worth farming right now, and where to find them.
+--
+-- For each herb it puts together:
+--   * the price: Auctionator's latest auction house price, its trend over the last two weeks, and how many were up
+--   * what a node is worth: the herbs a node gives on average (learned as you pick them) at that price, including
+--     the extras some nodes give (Swiftthistle, Wildvine)
+--   * how it sells for you: from Auction Ledger's records, the share of what you posted that sold, and at what price
+--   * where it grows: a zone list to start from, plus the zones you've picked it in and the nodes GatherMate2 knows
+--   * whether you can pick it: your Herbalism skill against the skill it needs
+--
+-- The addon's files, loaded in this order (see the .toc):
+--   Core.lua      shared state, the saved variables and helpers
+--   Data.lua      the herbs, their skill, nodes and zones
+--   Prices.lua    prices (Auctionator), your sales (Auction Ledger), known nodes (GatherMate2), what a node is worth
+--   Gather.lua    learns from what you pick: herbs per node, and the zones you pick them in
+--   Window.lua    the herb list
+--   Settings.lua  settings window, minimap button, slash commands and start-up
+-- They share the table the game passes to each file (ns). A value that never changes is exported at the end of
+-- the file that makes it and kept as a local by the files after it; one that changes (db) is always read as ns.db.
+
+local _, ns = ...
+
+local ADDON = "HerbScout"
+local ICON = "Interface\\Icons\\INV_Misc_Flower_02"
+local HERBALISM = 182   -- the Herbalism skill line
+
+local function Version()
+    local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+    local ok, v = pcall(function() return get and get(ADDON, "Version") end)
+    return ok and v or "?"
+end
+
+local function print_(msg) print("|cffffb840[Herb Scout]|r " .. tostring(msg)) end
+
+-- some values the game hands addons can't be read in places (secret values): treat them as missing
+local function Plain(v)
+    if issecretvalue and issecretvalue(v) then return nil end
+    return v
+end
+
+local function ShortMoney(c)
+    c = math.floor(c or 0)
+    local g, s, cc = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+    if g > 0 then return string.format("|cffffd700%dg|r |cffc7c7cf%ds|r", g, s) end
+    if s > 0 then return string.format("|cffc7c7cf%ds|r |cffeda55f%dc|r", s, cc) end
+    return string.format("|cffeda55f%dc|r", cc)
+end
+
+-- coin text with the coin icons; Auctionator's format when installed, so it matches its tooltips
+local function Money(c)
+    if not c then return "|cff8a8f99-|r" end
+    c = math.floor(c + 0.5)
+    if Auctionator and Auctionator.Utilities and Auctionator.Utilities.CreatePaddedMoneyString then
+        local ok, t = pcall(Auctionator.Utilities.CreatePaddedMoneyString, c)
+        if ok and t then return t end
+    end
+    if GetCoinTextureString then
+        local ok, t = pcall(GetCoinTextureString, c)
+        if ok and t then return t end
+    end
+    return ShortMoney(c)
+end
+
+---------------------------------------------------------------------------
+-- Saved variables: HerbScoutDB = { settings...,
+--   learned = { [herb item ID] = { nodes = n, items = { [item ID] = count } } },   what nodes gave you
+--   picked  = { [herb item ID] = { [map ID] = n } },                               where you picked them
+--   chars   = { ["Name-Realm"] = { skill = n, max = n } } }                        each character's Herbalism
+---------------------------------------------------------------------------
+local function CharKey()
+    local name = UnitName and UnitName("player") or "?"
+    local realm = GetRealmName and GetRealmName() or "?"
+    return tostring(name) .. "-" .. tostring(realm)
+end
+
+local function InitDB()
+    HerbScoutDB = HerbScoutDB or {}
+    local db = HerbScoutDB
+    db.learned = db.learned or {}
+    db.picked = db.picked or {}
+    db.chars = db.chars or {}
+    if db.onlyPickable == nil then db.onlyPickable = true end
+    if db.extras == nil then db.extras = true end
+    db.sort = db.sort or "node"
+    db.view = db.view or "here"
+    local key = CharKey()
+    db.chars[key] = db.chars[key] or {}
+    ns.db, ns.char, ns.charKey = db, db.chars[key], key
+end
+
+---------------------------------------------------------------------------
+-- Herbalism skill: from the professions list where the client has it, else the skills list. nil = not learned
+---------------------------------------------------------------------------
+local function ReadSkill()
+    if GetProfessions and GetProfessionInfo then
+        local ok, a, b = pcall(GetProfessions)
+        if ok then
+            for _, i in ipairs({ a, b }) do
+                local ok2, _, _, rank, max, _, _, line = pcall(GetProfessionInfo, i)
+                if ok2 and line == HERBALISM then return rank, max end
+            end
+        end
+    end
+    if GetNumSkillLines and GetSkillLineInfo then
+        local ok, n = pcall(GetNumSkillLines)
+        for i = 1, ok and n or 0 do
+            local ok2, name, header, _, rank, _, _, max = pcall(GetSkillLineInfo, i)
+            if ok2 and not header and name == "Herbalism" then return rank, max end
+        end
+    end
+    return nil
+end
+
+-- this character's skill, kept up to date and saved (nil = no Herbalism)
+local function Skill()
+    local rank, max = ReadSkill()
+    if ns.char then ns.char.skill, ns.char.max = rank, max end
+    return rank, max
+end
+
+---------------------------------------------------------------------------
+-- Zones
+---------------------------------------------------------------------------
+local function ZoneName(mapID)
+    if C_Map and C_Map.GetMapInfo then
+        local ok, info = pcall(C_Map.GetMapInfo, mapID)
+        if ok and info and info.name then return info.name end
+    end
+    local z = ns.ZONES and ns.ZONES[mapID]
+    return z and z[1] or ("Zone " .. tostring(mapID))
+end
+
+-- the zone you're in, as a zone-level map ID (a city or cave inside it counts as the zone)
+local function CurrentZone()
+    if not (C_Map and C_Map.GetBestMapForUnit) then return nil end
+    local ok, id = pcall(C_Map.GetBestMapForUnit, "player")
+    if not ok then return nil end
+    id = Plain(id)
+    local guard = 0
+    while id and not (ns.ZONES and ns.ZONES[id]) and C_Map.GetMapInfo and guard < 5 do
+        local info = C_Map.GetMapInfo(id)
+        if not info or not info.parentMapID or info.parentMapID == 0 then break end
+        if info.mapType and info.mapType <= 2 then break end   -- reached a continent
+        id, guard = info.parentMapID, guard + 1
+    end
+    return id
+end
+
+local function ItemName(id)
+    local h = ns.HerbByItem and ns.HerbByItem[id]
+    local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if get then
+        local ok, name = pcall(get, id)
+        if ok and name then return name end
+    end
+    return (h and h.name) or (ns.EXTRAS and ns.EXTRAS[id]) or ("item:" .. tostring(id))
+end
+
+local function ItemIcon(id)
+    if GetItemIcon then
+        local ok, tex = pcall(GetItemIcon, id)
+        if ok and tex then return tex end
+    end
+    return "Interface\\Icons\\INV_Misc_QuestionMark"
+end
+
+ns.ADDON, ns.ICON, ns.Version, ns.print_, ns.Plain, ns.Money, ns.ShortMoney = ADDON, ICON, Version, print_, Plain, Money, ShortMoney
+ns.CharKey, ns.InitDB, ns.Skill, ns.ZoneName, ns.CurrentZone, ns.ItemName, ns.ItemIcon =
+    CharKey, InitDB, Skill, ZoneName, CurrentZone, ItemName, ItemIcon

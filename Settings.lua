@@ -232,7 +232,9 @@ local function Debug()
     end
     print_(string.format("%d of %d herbs priced; %d nodes picked, %d herbs learned.", priced, #ns.HERBS, nodes, learned))
     local zone = ns.CurrentZone()
-    print_("Zone: " .. tostring(zone) .. " " .. (zone and ZoneName(zone) or ""))
+    local ok, map = pcall(function() return C_Map.GetBestMapForUnit("player") end)
+    print_("Zone: " .. tostring(zone) .. " " .. (zone and ZoneName(zone) or "") .. " (game: map " .. tostring(ok and map or nil)
+        .. ", " .. tostring(GetRealZoneText and GetRealZoneText() or nil) .. ")")
 end
 
 StaticPopupDialogs["HERBSCOUT_FORGET"] = {

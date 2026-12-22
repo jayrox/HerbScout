@@ -93,44 +93,89 @@ local EXTRAS = {
 }
 
 local byItem, byNode = {}, {}
-for _, h in ipairs(HERBS) do 
+for _, h in ipairs(HERBS) do
     byItem[h.id] = h
     if h.node then byNode[h.node] = h end
 end
 
 -- Zones that aren't in the list above, like the ones WoW Forever added: known by their name in a herb's zoneNames, or
 -- because you picked a herb there (force). They have no level range. Returns whether the zone is known now.
+-- Mount Hyjal is there from the start under an ID of ours, until the game's map for it is found.
+local KALIMDOR, HYJAL, HYJAL_NAME = 1414, -1, "Mount Hyjal"
+
+local function MovePicks(from, to)
+    for _, zones in pairs(ns.db and ns.db.picked or {}) do
+        if zones[from] then
+            zones[to] = (zones[to] or 0) + zones[from]
+            zones[from] = nil
+        end
+    end
+end
+
+local function GrowsIn(map, zone)
+    local grows = false
+    for _, h in ipairs(HERBS) do
+        for _, name in ipairs(h.zoneNames or {}) do
+            if name == zone then h.zones[#h.zones + 1] = map; grows = true end
+        end
+    end
+    return grows
+end
+
 local function AddZone(map, force)
     if not map then return false end
     if ZONES[map] then return true end
     local ok, info
     if C_Map and C_Map.GetMapInfo then ok, info = pcall(C_Map.GetMapInfo, map) end
-    if not ok or not info or not info.name or info.mapType ~= 3 then return false end   -- 3 = a zone
-    local grows = false
-    for _, h in ipairs(HERBS) do
-        for _, name in ipairs(h.zoneNames or {}) do
-            if name == info.name then h.zones[#h.zones + 1] = map; grows = true end
-        end
-    end
-    if not (grows or force) then return false end
+    if not ok or not info or not info.name or (info.mapType or 3) <= 2 then return false end   -- 2 = a continent
+    if not (GrowsIn(map, info.name) or force) then return false end
     ZONES[map] = { info.name }
+    if info.name == HYJAL_NAME and ZONES[HYJAL] then   -- the real map takes over
+        ZONES[HYJAL] = nil
+        for _, h in ipairs(HERBS) do
+            for k = #h.zones, 1, -1 do if h.zones[k] == HYJAL then table.remove(h.zones, k) end end
+        end
+        MovePicks(HYJAL, map)
+    end
     if ns.Invalidate then ns.Invalidate() end
     return true
 end
 
--- at login: the added zones on both continents, and every zone you've picked a herb in
+local function Hyjal()
+    for map, z in pairs(ZONES) do if z[1] == HYJAL_NAME then return map end end
+end
+
+-- the zone you're in by its name (English), for when the game's map is only a continent
+local function NamedZone()
+    local ok, name
+    if GetRealZoneText then ok, name = pcall(GetRealZoneText) end
+    name = ok and ns.Plain(name)
+    if name == HYJAL_NAME then return Hyjal() end
+end
+
+-- at login: the added zones on both continents and GatherMate2's maps, and every zone you've picked a herb in
 local function FindZones()
     if C_Map and C_Map.GetMapChildrenInfo then
-        for _, continent in ipairs({ 1414, 1415 }) do
-            local ok, kids = pcall(C_Map.GetMapChildrenInfo, continent, 3)
+        for _, continent in ipairs({ KALIMDOR, 1415 }) do
+            local ok, kids = pcall(C_Map.GetMapChildrenInfo, continent, nil, true)
             for _, info in ipairs(ok and type(kids) == "table" and kids or {}) do AddZone(info.mapID) end
         end
     end
-    for _, zones in pairs(ns.db and ns.db.picked or {}) do
-        for map in pairs(zones) do AddZone(map, true) end
+    if type(GatherMate2HerbDB) == "table" then
+        for map in pairs(GatherMate2HerbDB) do if type(map) == "number" then AddZone(map) end end
     end
+    if not Hyjal() then
+        ZONES[HYJAL] = { HYJAL_NAME }
+        GrowsIn(HYJAL, HYJAL_NAME)
+    end
+    -- versions before 0.6.3 noted what you picked in Hyjal under Kalimdor
+    MovePicks(KALIMDOR, Hyjal())
+    if Hyjal() ~= HYJAL then MovePicks(HYJAL, Hyjal()) end
+    local picked = {}
+    for _, zones in pairs(ns.db and ns.db.picked or {}) do for map in pairs(zones) do picked[map] = true end end
+    for map in pairs(picked) do AddZone(map, true) end
 end
 
-ns.AddZone, ns.FindZones = AddZone, FindZones
+ns.KALIMDOR, ns.HYJAL, ns.AddZone, ns.FindZones, ns.NamedZone = KALIMDOR, HYJAL, AddZone, FindZones, NamedZone
 
 ns.ZONES, ns.HERBS, ns.EXTRAS, ns.HerbByItem, ns.HerbByNode = ZONES, HERBS, EXTRAS, byItem, byNode

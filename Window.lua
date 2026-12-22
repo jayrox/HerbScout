@@ -30,6 +30,17 @@ local COLUMNS = {
     { "have", "Have", 30, 0 },
 }
 
+-- without Auction Ledger there's nothing to put under Sells: leave the column out and close the gap
+local function DropSells()
+    for i, c in ipairs(COLUMNS) do
+        if c[1] == "sells" then
+            table.remove(COLUMNS, i)
+            for k = 1, i - 1 do COLUMNS[k][4] = COLUMNS[k][4] + c[3] end
+            return
+        end
+    end
+end
+
 -- money short enough for a column or a tile: gold and silver, or silver and copper
 local function Coins(c)
     if not c then return GREY .. "-|r" end
@@ -105,6 +116,7 @@ end
 -- Map and waypoints
 ---------------------------------------------------------------------------
 local function OpenMap(map)
+    if map == ns.HYJAL then map = ns.KALIMDOR end   -- its own map not found
     if OpenWorldMap and pcall(OpenWorldMap, map) then return end
     if WorldMapFrame then
         if not WorldMapFrame:IsShown() and ToggleWorldMap then ToggleWorldMap() end
@@ -329,7 +341,7 @@ local TIPS = {
         GameTooltip:AddLine("Herbalism", ACCENT[1], ACCENT[2], ACCENT[3])
         Line("Your skill", skill and (skill .. " / " .. (max or 300)) or "not learned")
         Line("Prices from Auctionator", ns.API() and "yes" or (RED .. "not installed|r"))
-        Line("Your sales from Auction Ledger", ns.LedgerReady() and "yes" or "no")
+        if ns.LedgerReady() then Line("Your sales from Auction Ledger", "yes") end
         Line("Nodes from GatherMate2", ns.GMReady() and "yes" or "no")
         GameTooltip:Show()
     end,
@@ -338,6 +350,7 @@ local TIPS = {
 
 ns.BuildWindow = function()
     if ui then return end
+    if not ns.LedgerReady() then DropSells() end
     ui = Style.Window({ name = "HerbScoutFrame", width = W, icon = ns.ICON, posKey = "point",
         place = function(f) f:SetPoint("CENTER", 0, 80) end, onClose = function() ns.db.hidden = true end })
     ns.ui = ui
@@ -564,7 +577,7 @@ local function DrawHerb(row, l, areas)
     row.cols.price:SetText((i.priceFrom == "ledger" and "~" or "") .. Coins(i.price))
     row.cols.trend:SetText(TrendText(i.trend))
     row.cols.node:SetText(Coins(i.node))
-    row.cols.sells:SetText(SellsText(i.ledger))
+    if row.cols.sells then row.cols.sells:SetText(SellsText(i.ledger)) end
     row.cols.have:SetText(i.have and i.have > 0 and tostring(i.have) or (GREY .. "-|r"))
 end
 

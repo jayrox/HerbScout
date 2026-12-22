@@ -22,7 +22,7 @@
 local _, ns = ...
 
 local ADDON = "HerbScout"
-local ICON = "Interface\\Icons\\INV_Misc_Flower_02"
+local ICON = "Interface\\AddOns\\HerbScout\\icon"   -- made by tools/make_icon.py
 local HERBALISM = 182   -- the Herbalism skill line
 
 local function Version()
@@ -124,7 +124,7 @@ end
 -- Zones
 ---------------------------------------------------------------------------
 local function ZoneName(mapID)
-    if C_Map and C_Map.GetMapInfo then
+    if mapID and mapID > 0 and C_Map and C_Map.GetMapInfo then
         local ok, info = pcall(C_Map.GetMapInfo, mapID)
         if ok and info and info.name then return info.name end
     end
@@ -147,6 +147,7 @@ local function CurrentZone()
         if up and up.mapType and up.mapType <= 2 then break end        -- a zone we don't know: stay on it
         id, guard = info.parentMapID, guard + 1
     end
+    if ns.NamedZone and not (id and ns.ZONES[id]) then return ns.NamedZone() or id end   -- Mount Hyjal
     return id
 end
 

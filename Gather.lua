@@ -82,8 +82,7 @@ local function ReadLoot()
     l.nodes = l.nodes + 1
     for id, qty in pairs(items) do l.items[id] = (l.items[id] or 0) + qty end
     local zone = ns.CurrentZone()
-    if zone then
-        ns.AddZone(zone, true)
+    if zone and ns.AddZone(zone, true) then   -- not a continent
         local p = ns.db.picked[node.id]
         if not p then p = {}; ns.db.picked[node.id] = p end
         p[zone] = (p[zone] or 0) + 1

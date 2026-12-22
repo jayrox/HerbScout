@@ -537,6 +537,45 @@ do  -- Demonsage, in a zone WoW Forever added that isn't on the list
   ns.NodeTipObject(tip, { lines = { { leftText = "Demonsage" } } })
   tip.AddLine = oldAdd
   check("Demonsage node tooltip", (lines[1] or ""):find("#1 of 2 here", 1, true))
+  -- no map for Hyjal found: only Kalimdor and the zone's name
+  ns.ZONES[9001] = nil
+  for _, h in ipairs(ns.HERBS) do for k = #h.zones, 1, -1 do if h.zones[k] == 9001 then table.remove(h.zones, k) end end end
+  local oldPicked = ns.db.picked
+  ns.db.picked = { [248821] = { [1414] = 3 }, [13463] = { [1414] = 2, [1449] = 1 } }
+  ns.FindZones(); ns.Invalidate()
+  zone = 1414
+  check("Kalimdor without a known zone name stays Kalimdor", ns.CurrentZone() == 1414)
+  GetRealZoneText = function() return "Mount Hyjal" end
+  local hy = ns.CurrentZone()
+  check("Hyjal told by its name", hy == ns.HYJAL and ns.ZoneName(hy) == "Mount Hyjal")
+  check("picks noted under Kalimdor moved to Hyjal", ns.db.picked[248821][hy] == 3 and ns.db.picked[13463][hy] == 2
+    and ns.db.picked[13463][1414] == nil and ns.db.picked[13463][1449] == 1)
+  check("Hyjal ranks Demonsage", ns.ZoneSummary(hy).best.info.herb == DS and #ns.ZoneSummary(hy).herbs == 3)
+  local ranked; for _, s in ipairs(ns.ZoneRanking()) do if s.map == hy then ranked = true end end
+  check("Hyjal in the zone list", ranked)
+  ns.SetView("here"); check("Here shows Hyjal", said(ns.ui.title) == "Mount Hyjal")
+  SlashCmdList.HERBSCOUT("debug"); ns.char.skill = 300   -- it reads the skill again
+  zone = 1449; check("the zone's name isn't used when the map knows", ns.CurrentZone() == 1449)
+  -- then its real map turns up, whatever type the game gives it, with GatherMate2 nodes on it
+  local plain = C_Map.GetMapInfo
+  C_Map.GetMapInfo = function(id)
+    if id == 9001 then return { name = "Mount Hyjal", mapType = 5, parentMapID = 1414 } end
+    return plain(id)
+  end
+  local oldGM = GatherMate2HerbDB
+  GatherMate2HerbDB = { [9001] = { [5000500000] = 4401, [6000600000] = 4401, [7000700000] = 426 } }
+  zone = 9001; ns.Invalidate()
+  check("the real Hyjal map takes over", ns.CurrentZone() == 9001 and ns.ZONES[ns.HYJAL] == nil and ns.db.picked[248821][9001] == 3
+    and #DS.zones == 1 and DS.zones[1] == 9001)
+  check("Hyjal counts GatherMate2's nodes", ns.ZoneSummary(9001).nodes == 3 + 2 + 3)
+  -- the same found at login, from GatherMate2's maps
+  ns.ZONES[9001] = nil; for _, h in ipairs(ns.HERBS) do for k = #h.zones, 1, -1 do if h.zones[k] == 9001 then table.remove(h.zones, k) end end end
+  ns.db.picked = { [248821] = { [-1] = 1, [1414] = 2 } }
+  ns.FindZones()
+  check("Hyjal's map found at login", ns.ZONES[9001] ~= nil and ns.ZONES[ns.HYJAL] == nil and ns.db.picked[248821][9001] == 3)
+  zone = 1414; check("the name leads to the real map", ns.CurrentZone() == 9001)
+  GatherMate2HerbDB = oldGM; C_Map.GetMapInfo = plain
+  GetRealZoneText, ns.db.picked = nil, oldPicked
   zone = 9003
   check("an unknown zone isn't taken for its continent", ns.CurrentZone() == 9003 and ns.ZONES[9003] == nil)
   check("an unknown zone is kept once picked in", ns.AddZone(9003, true) and ns.ZONES[9003] ~= nil and not ns.AddZone(1414, true))
@@ -564,6 +603,20 @@ check("no prices without Auctionator", bare.price == nil and bare.node == nil an
 check("zones still listed", #ns.Zones(KB) >= #KB.zones)
 check("top is empty", #ns.Top(5) == 0)
 ns.RefreshPrices(); check("graph without prices", said(ns.priceUI.empty) ~= "")
+do  -- a fresh start without Auction Ledger: no Sells column, and the others close the gap
+  local function sells(from)
+    for i = from, #frames do local c = rawget(frames[i], "cols"); if c then return c.price ~= nil, c.sells ~= nil end end
+  end
+  local _, had = sells(1)
+  local fresh, from = {}, #frames + 1
+  for _, file in ipairs({ "Core.lua", "Style.lua", "Data.lua", "Prices.lua", "Gather.lua", "Tooltip.lua", "Window.lua", "Session.lua", "Graph.lua", "Settings.lua" }) do
+    assert(loadfile(file))("HerbScout", fresh)
+  end
+  fresh.InitDB(); fresh.Skill(); fresh.BuildWindow()
+  for _, v in ipairs({ "all", "here", "zones" }) do fresh.db.view = v; fresh.Refresh() end
+  local price, has = sells(from)
+  check("Sells column only with Auction Ledger", had and price and not has)
+end
 ''')
 n = l.eval("failed()")
 print("\n%s" % ("all passed" if n == 0 else "%d FAILED" % n))

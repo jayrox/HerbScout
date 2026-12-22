@@ -4,16 +4,11 @@ A WoW Forever addon that tells you which herbs are worth farming right now, whic
 
 ## Install
 
-Copy this folder to `World of Warcraft\_forever_\Interface\AddOns\HerbScout\`, or link it there so edits show up after a `/reload`:
-
-```powershell
-New-Item -ItemType Junction -Path "C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\HerbScout" -Target "C:\dev\HerbScout"
-```
+Copy this folder to `World of Warcraft\_forever_\Interface\AddOns\HerbScout\`.
 
 Every other addon it reads is optional, but the more you have, the more it can tell you:
 
 - **Auctionator** (strongly recommended): the auction house prices. Without it there are no prices, only where herbs grow.
-- **Auction Ledger**: how your own herb auctions went: what share of what you posted sold, and at what price.
 - **GatherMate2**: the herb nodes on your map, by zone, and waypoints to them.
 - **TomTom**: a waypoint on every node GatherMate2 knows in a zone.
 
@@ -53,15 +48,14 @@ Time counts while you farm: a gap of up to 5 minutes between two nodes counts in
 | Column | What it is |
 | --- | --- |
 | **Skill** | Herbalism needed to pick it; red if yours is too low. |
-| **Price** | Auctionator's latest auction house price for one. `~` means the auction house hasn't seen it and the price is what it sold for in your Auction Ledger. |
+| **Price** | Auctionator's latest auction house price for one. |
 | **Trend** | The price now against its usual price: the median of the earlier days in the last 14, so one odd day doesn't swing it. Green when it's up, red when it's down. Click it for the price graph. |
 | **Per node** | What one node is worth: the herbs a node gives on average at that price, plus its secondaries (see below). Icons after a herb's name are its most valuable secondaries. |
-| **Sells** | From Auction Ledger: the share of your herbs posted in the last 30 days that sold. A high price that never sells isn't worth much. |
 | **Have** | How many you have in your bags and bank. |
 
 Click a column header to sort by it. **Scan** (with the auction house open) searches for every herb with Auctionator's Shopping tab, so the prices are fresh.
 
-Hover a herb for the details: the price, the usual price, low and high, how many were up at the last scan, the herbs per node and where that number comes from, and your auctions of it.
+Hover a herb for the details: the price, the usual price, low and high, how many were up at the last scan, the herbs per node and where that number comes from.
 
 **Price graph.** Click a herb's trend to see what's behind it. **Day** has a bar for each of the 14 days the trend looks at, up to the last day Auctionator saw the herb: the cheapest listing, solid up to the lowest it was that day and pale up to the highest. The white line is the usual price. **Hour** is the last 24 hours, with a bar for each hour you scanned; Auctionator keeps only days, so Herb Scout notes these itself from version 0.6.0 on, for two days. Hover a bar for the price, how many were up, and how it compares with the bar before and the usual price. These are asking prices on the auction house, not what sold.
 

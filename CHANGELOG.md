@@ -2,6 +2,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH.
 
+## 0.6.3
+
+- Herb Scout has its own icon, in the addon list, on its windows and on the minimap button.
+- **Mount Hyjal shows up.** Herb Scout took it for Kalimdor; now it finds Hyjal's map by name, with GatherMate2's nodes there. What you picked there before counts for it too.
+- The **Sells** column shows only when there are sales records to fill it.
+
 ## 0.6.2
 
 - **Demonsage and Marefoil**, the herbs WoW Forever added in Mount Hyjal (300 Herbalism), are now on the list, with their node tooltips, prices and ranks. Mount Hyjal is a zone like the others.

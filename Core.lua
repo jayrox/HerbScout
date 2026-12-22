@@ -80,6 +80,7 @@ local function InitDB()
     db.learned = db.learned or {}
     db.picked = db.picked or {}
     db.chars = db.chars or {}
+    db.history = db.history or {}
     if db.onlyPickable == nil then db.onlyPickable = true end
     if db.extras == nil then db.extras = true end
     db.sort = db.sort or "node"
@@ -138,10 +139,12 @@ local function CurrentZone()
     if not ok then return nil end
     id = Plain(id)
     local guard = 0
-    while id and not (ns.ZONES and ns.ZONES[id]) and C_Map.GetMapInfo and guard < 5 do
+    while id and not (ns.ZONES and ns.ZONES[id]) and not (ns.AddZone and ns.AddZone(id)) and C_Map.GetMapInfo and guard < 5 do
         local info = C_Map.GetMapInfo(id)
         if not info or not info.parentMapID or info.parentMapID == 0 then break end
         if info.mapType and info.mapType <= 2 then break end   -- reached a continent
+        local up = C_Map.GetMapInfo(info.parentMapID)
+        if up and up.mapType and up.mapType <= 2 then break end        -- a zone we don't know: stay on it
         id, guard = info.parentMapID, guard + 1
     end
     return id
@@ -157,12 +160,20 @@ local function ItemName(id)
     return (h and h.name) or (ns.EXTRAS and ns.EXTRAS[id]) or ("item:" .. tostring(id))
 end
 
+-- An item's icon. Like Auction Ledger: the C_Item functions first, as this client lacks the old global ones. None of
+-- the first three needs the item loaded.
+local QUESTION, QUESTION_ID = "Interface\\Icons\\INV_Misc_QuestionMark", 134400
 local function ItemIcon(id)
-    if GetItemIcon then
-        local ok, tex = pcall(GetItemIcon, id)
-        if ok and tex then return tex end
+    local function Try(get, n)
+        if not get or not id then return nil end
+        local ok, tex = pcall(function() return (select(n, get(id))) end)
+        if ok and tex and tex ~= QUESTION_ID and tex ~= QUESTION then return tex end
     end
-    return "Interface\\Icons\\INV_Misc_QuestionMark"
+    return Try(C_Item and C_Item.GetItemIconByID, 1)
+        or Try((C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant, 5)
+        or Try(GetItemIcon, 1)
+        or Try((C_Item and C_Item.GetItemInfo) or GetItemInfo, 10)
+        or QUESTION
 end
 
 ns.ADDON, ns.ICON, ns.Version, ns.print_, ns.Plain, ns.Money, ns.ShortMoney = ADDON, ICON, Version, print_, Plain, Money, ShortMoney

@@ -30,6 +30,7 @@ local function stub()
     if k == "GetText" then return function() return "" end end
     if k == "IsShown" then return function() return rawget(t, "_shown") ~= false end end
     if k == "GetChecked" then return function() return false end end
+    if k == "GetStringWidth" then return function() return 7 * #tostring(rawget(t, "_text") or "") end end
     if k == "GetWidth" then return function() return 140 end end
     if k == "GetCenter" then return function() return 0, 0 end end
     if k == "GetEffectiveScale" then return function() return 1 end end
@@ -126,7 +127,7 @@ Auctionator = {
     GetAuctionAgeByItemID = function(caller, id) return prices[id] and 0 or nil end,
     MultiSearchExact = function(caller, terms) if not ahOpen then error("auction house closed") end; searched = terms end,
   } },
-  Database = { GetPriceHistory = function(self, key) return history[tonumber(key)] or {} end },
+  Database = { SetPrice = function() end, GetPriceHistory = function(self, key) return history[tonumber(key)] or {} end },
 }
 
 -- Auction Ledger: Kingsblood sold 3 of 4 stacks, one expired; one stack still up
@@ -155,7 +156,7 @@ function GetLootSlotInfo(i) return "icon", "name", loot[i].qty end
 function GetLootSourceInfo(i) return loot[i].guid end
 
 local ns = {}
-for _, file in ipairs({ "Core.lua", "Data.lua", "Prices.lua", "Gather.lua", "Tooltip.lua", "Window.lua", "Settings.lua" }) do
+for _, file in ipairs({ "Core.lua", "Style.lua", "Data.lua", "Prices.lua", "Gather.lua", "Tooltip.lua", "Window.lua", "Session.lua", "Graph.lua", "Settings.lua" }) do
   local chunk = assert(loadfile(file))
   chunk("HerbScout", ns)
 end
@@ -287,7 +288,7 @@ check("secondary learned from the node", HerbScoutDB.learned[3356].items[13468] 
 check("rare secondary spread over 20 nodes", math.abs(ns.Yield(KB, 13468) - 0.05) < 1e-9)
 local kb2 = ns.Info(KB)
 check("secondary in what a node is worth", math.abs(kb2.node - (1.6 * 5000 + 0.05 * 100000)) < 0.01)
-check("secondary listed with its value", kb2.extras[1].id == 13468 and math.abs(kb2.extras[1].value - 5000) < 0.01 and kb2.learnedExtras)
+check("secondary listed with its value", kb2.extras[1].id == 13468 and math.abs(kb2.extras[1].value - 5000) < 0.01)
 HerbScoutDB.extras = false; ns.Invalidate()
 check("secondaries can be left out", math.abs(ns.Info(KB).node - 1.6 * 5000) < 0.01)
 HerbScoutDB.extras = true; ns.Invalidate()
@@ -305,7 +306,7 @@ check("herb's own bag value", ns.Info(KB).haveValue == 60000)
 local function rowsWith(field) local n = 0 for _, f in ipairs(frames) do local ln = rawget(f, "line"); if ln and ln[field] and rawget(f, "_shown") ~= false then n = n + 1 end end return n end
 ns.ToggleWindow(true)
 ns.SetView("here")
-check("here view: the zone's herbs with their rank", rowsWith("entry") > 0 and (rawget(ns.ui.status, "_text") or ""):find("Map1437", 1, true))
+check("here view: the zone's herbs with their rank", rowsWith("entry") > 0 and (rawget(ns.ui.title, "_text") or ""):find("Map1437", 1, true))
 zone = 1453   -- a city: nothing grows
 ns.Refresh()
 check("nowhere to pick: best zones instead", rowsWith("area") > 0)
@@ -325,10 +326,19 @@ check("/herbscout all", HerbScoutDB.view == "all")
 -- the window and its tooltips
 ns.RefreshWindow()
 check("window refresh", true)
-check("status shows skill and sources", (function()
-  local t = rawget(ns.ui.status, "_text") or ""
-  return t:find("Herbalism 150/225", 1, true) and t:find("Auction Ledger", 1, true) and t:find("GatherMate2", 1, true)
-end)())
+local function said(fs) return tostring(rawget(fs, "_text") or "") end
+check("tiles: skill, zone rank", said(ns.ui.tiles[3].value) == "150" and said(ns.ui.tiles[2].value):find("#", 1, true))
+tipLines = {}
+for i = 1, 4 do ns.ui.tiles[i]:GetScript("OnEnter")(ns.ui.tiles[i]) end
+check("tile tooltips", tipHas("The best zones for you") and tipHas("Your skill = 150 / 225") and tipHas("Your sales from Auction Ledger = yes"))
+ns.SetView("here")
+check("card: the best herb here", said(ns.ui.cardTitle) == "Kingsblood" and said(ns.ui.cardSub):find("Best here", 1, true))
+local best
+for _, f in ipairs(frames) do
+  local ln = rawget(f, "line")
+  if ln and ln.entry and ln.entry.rank == 1 then best = said(rawget(f, "name")) end
+end
+check("here: the best herb's name is green", best ~= nil and best:find("|cff66e07a", 1, true) == 1)
 ns.SelectHerb(KB)
 check("selected herb opens its zones", true)
 -- walk the rows: a herb row tooltip and a zone row tooltip and clicks
@@ -341,7 +351,7 @@ end
 check("herb row and zone row drawn", herbRow ~= nil and zoneRow ~= nil)
 tipLines = {}
 herbRow:GetScript("OnEnter")(herbRow)
-check("tooltip: secondaries", tipHas("Its nodes also give") and tipHas("1 in 20 nodes"))
+check("tooltip: secondaries", tipHas("Its nodes may also give") and tipHas("1 in 20 nodes") and tipHas("each, adds") and not tipHas("lucky drop"))
 check("tooltip: price, average, node, sales", tipHas("Auction house price") and tipHas("Usual price (14 days)")
   and tipHas("A node is worth") and tipHas("Sold = 60") and tipHas("In your bags and bank = 12"))
 tipLines = {}
@@ -355,9 +365,9 @@ shift = false
 check("shift-click adds TomTom waypoints", #waypoints == 2 and waypoints[1][1] == 1424)
 
 -- the bag value under the list
-check("bag value shown", (rawget(ns.ui.bags.text, "_text") or ""):find("On you", 1, true) ~= nil)
+check("bag value shown", said(ns.ui.tiles[4].value) ~= "-" and said(ns.ui.tiles[4].label) == "on you")
 tipLines = {}
-ns.ui.bags:GetScript("OnEnter")(ns.ui.bags)
+ns.ui.tiles[4]:GetScript("OnEnter")(ns.ui.tiles[4])
 check("bag tooltip lists each herb and the total", tipHas("x12") and tipHas("Total"))
 
 -- slash commands
@@ -387,13 +397,173 @@ clearLines()
 SlashCmdList.HERBSCOUT("nope")
 check("help", sawLine("/herbscout ["))
 
+-- the farming session
+wipe(HerbScoutDB.history); HerbScoutDB.session = nil
+local function pick(id, qty, extra)
+  local g = "GameObject-0-1-2-3-4-" .. now
+  loot = { { id = id, qty = qty, guid = g } }
+  if extra then loot[2] = { id = extra, qty = 1, guid = g } end
+  fire("LOOT_OPENED")
+end
+pick(3356, 2)
+local S = HerbScoutDB.session
+check("session starts with a node", S and S.nodes == 1 and S.items[3356] == 2 and S.active == ns.SESSION_FIRST)
+check("session panel shows itself", ns.sessionUI and ns.sessionUI:IsShown())
+now = now + 60; pick(3356, 3)
+now = now + 90; pick(3357, 1, 13468)
+check("time between nodes counts", S.active == ns.SESSION_FIRST + 150 and S.nodes == 3)
+check("latest find: the secondary", S.latest.id == 13468)
+now = now + 1000; pick(3356, 1)   -- a break, not long enough to end the session
+check("a break counts only a little", S.active == ns.SESSION_FIRST * 2 + 150 and HerbScoutDB.session == S)
+local value, list = ns.SessionValued(S.items)
+check("session value at today's prices", value == 6 * 5000 + 1 * 3000 + 100000 and list[1].id == 13468)
+check("live clock counts the time since the last node", ns.SessionActive(S, now + 20) == S.active + 20
+  and ns.SessionActive(S, now + 1000) == S.active)
+ns.RefreshSession()
+check("session tiles and card", said(ns.sessionUI.tiles[1].value) == "8" and said(ns.sessionUI.tiles[2].value) == "4"
+  and said(ns.sessionUI.cardSub):find("Latest find", 1, true))
+now = now + ns.SESSION_BREAK + 1; pick(3357, 1)
+check("a long break starts a new session", HerbScoutDB.session ~= S and #HerbScoutDB.history == 1
+  and HerbScoutDB.history[1].nodes == 4 and HerbScoutDB.history[1].value == value)
+SlashCmdList.HERBSCOUT("session new")
+check("/herbscout session new", HerbScoutDB.session == nil and #HerbScoutDB.history == 2)
+SlashCmdList.HERBSCOUT("session new")
+check("an empty session isn't kept", #HerbScoutDB.history == 2)
+ns.RefreshSession()
+check("panel with no session", said(ns.sessionUI.cardTitle) == "No session yet")
+tipLines = {}
+for i = 1, 4 do ns.sessionUI.tiles[i]:GetScript("OnEnter")(ns.sessionUI.tiles[i]) end
+check("session tile tooltips", tipHas("Gathered") and tipHas("Farming"))
+-- history view and its tooltip
+local histBtn = ns.sessionUI.histBtn
+histBtn:GetScript("OnClick")(histBtn)
+local hrow
+for _, f in ipairs(frames) do if rawget(f, "history") then hrow = f; break end end
+check("history rows", hrow ~= nil)
+tipLines = {}
+hrow:GetScript("OnEnter")(hrow)
+check("history tooltip", tipHas("Nodes") and tipHas("Value (when it ended)"))
+histBtn:GetScript("OnClick")(histBtn)
+HerbScoutDB.sessionAuto = false
+ns.ToggleSession(false)
+pick(3356, 1)
+check("panel stays closed when set not to show", not ns.sessionUI:IsShown())
+SlashCmdList.HERBSCOUT("session")
+check("/herbscout session", ns.sessionUI:IsShown())
+
+-- Black Lotus is never a skip, and doesn't make the others one
+do
+  local BL, skill, maxs = nil, ns.char.skill, ns.char.max
+  for _, h in ipairs(ns.HERBS) do if h.id == 13468 then BL = h end end
+  ns.char.skill = 300
+  local function summary() ns.Invalidate(); return ns.ZoneSummary(1451) end
+  local function entry(s, id) for _, e in ipairs(s.herbs) do if e.info.herb.id == id then return e end end end
+  prices[13468], prices[13463], prices[13465], prices[13464] = 1000000, 4000, 600, 3500
+  local s = summary()
+  local _, dream = ns.Verdict(entry(s, 13463))
+  local _, sage = ns.Verdict(entry(s, 13465))
+  local c, lotus = ns.Verdict(entry(s, 13468))
+  check("Black Lotus zone: lotus first, the best ordinary herb is a go", s.herbs[1].info.herb == BL and lotus == "always pick" and dream == "go for it")
+  check("Black Lotus zone: a poor herb is still a skip", sage == "skip")
+  prices[13468] = 1; s = summary(); c, lotus = ns.Verdict(entry(s, 13468))
+  check("a cheap Black Lotus is still picked", s.herbs[1].info.herb == BL and lotus == "always pick")
+  prices[13468] = nil; s = summary(); c, lotus = ns.Verdict(entry(s, 13468))
+  check("an unpriced Black Lotus too, and the zone still has a best herb", s.herbs[1].info.herb == BL and lotus == "always pick" and s.best.info.herb.id == 13463)
+  check("node tooltip for an unpriced Black Lotus", (ns.NodeLine(BL, 1451) or ""):find("always pick", 1, true))
+  prices[13463], prices[13465], prices[13464] = nil, nil, nil
+  ns.char.skill, ns.char.max = skill, maxs; ns.Invalidate()
+end
+
+-- the price graph
+local days = ns.PriceDays(3356)
+check("price days: the trend's two weeks, newest last", #days == ns.TREND_DAYS and days[14].low == 5000 and days[14].available == 40
+  and days[13].low == 4000 and days[11].low == 1000 and days[10].low == nil)
+check("price days: high never under low", days[13].high == 4000)
+local function Graph() return ns.priceUI end
+SlashCmdList.HERBSCOUT("price kingsblood")
+check("graph opens on the herb", Graph():IsShown() and said(Graph().title) == "Kingsblood")
+check("graph tiles", said(Graph().tiles[3].value):find("+25%", 1, true) and said(Graph().tiles[2].value):find("40", 1, true))
+check("the note says what the trend is", said(Graph().note):find("3 earlier days", 1, true))
+local function Bars() local n = 0; for _, f in ipairs(frames) do local p = rawget(f, "point"); if p and p.low and rawget(f, "_shown") then n = n + 1 end end; return n end
+check("a bar for each day seen", Bars() == 4)
+tipLines = {}
+for _, f in ipairs(frames) do if rawget(f, "point") == nil then else f:GetScript("OnEnter")(f) end end
+check("bar tooltips: against the day before and the usual", tipHas("Against the usual price") and tipHas("Against ") and tipHas("No price seen"))
+tipLines = {}
+for i = 1, 4 do Graph().tiles[i]:GetScript("OnEnter")(Graph().tiles[i]) end
+check("graph tile tooltips", tipHas("Usual price") and tipHas("On the auction house"))
+HerbScoutDB.priceView = "hour"; ns.RefreshPrices()
+check("no hours noted yet", Bars() == 0 and said(Graph().empty):find("last 24 hours", 1, true))
+check("Auctionator's prices are watched", hooks["SetPrice"] ~= nil)
+local note = hooks["SetPrice"]
+note(Auctionator.Database, "3356", 5000, 40); note(Auctionator.Database, "3356", 4500); note(Auctionator.Database, "3356", 4800, 60)
+note(Auctionator.Database, "99999", 10); note(Auctionator.Database, "3356", 0)
+local hrs = ns.PriceHours(3356)
+check("hours: low, high and most up", #hrs == 24 and hrs[24].low == 4500 and hrs[24].high == 5000 and hrs[24].available == 60)
+now = now + 3600 * 3; note(Auctionator.Database, "3356", 6000)
+hrs = ns.PriceHours(3356)
+check("hours: a gap between scans", hrs[24].low == 6000 and hrs[23].low == nil and hrs[21].low == 4500)
+ns.RefreshPrices(); check("hour bars", Bars() == 2)
+now = now + 3600 * 49; note(Auctionator.Database, "3356", 6100)
+local store, kept = HerbScoutDB.hours["Forever"], 0
+for _ in pairs(store[3356]) do kept = kept + 1 end
+check("old hours dropped, only herbs noted", kept == 1 and store[99999] == nil)
+ns.TogglePrices(KB); check("the same herb again closes it", not Graph():IsShown())
+ns.SetView("here")
+local tb; for _, f in ipairs(frames) do local ln = rawget(f, "line"); if ln and ln.entry and ln.info.herb == KB and rawget(f, "trendBtn") then tb = f.trendBtn end end
+tipLines = {}
+if tb then tb:GetScript("OnEnter")(tb); tb:GetScript("OnClick")(tb) end
+check("the trend on the list explains itself and opens the graph", tb ~= nil and tipHas("trend: Kingsblood") and Graph():IsShown())
+HerbScoutDB.priceView = nil
+
+do  -- Demonsage, in a zone WoW Forever added that isn't on the list
+  local oldInfo, oldZone, oldSkill = C_Map.GetMapInfo, zone, ns.char.skill
+  C_Map.GetMapInfo = function(id)
+    if id == 9001 then return { name = "Mount Hyjal", mapType = 3, parentMapID = 1414 } end
+    if id == 9002 then return { name = "Cave", mapType = 4, parentMapID = 9001 } end
+    if id == 9003 then return { name = "New Zone", mapType = 3, parentMapID = 1414 } end
+    if id == 1414 then return { name = "Kalimdor", mapType = 2, parentMapID = 947 } end
+    return oldInfo(id)
+  end
+  ns.char.skill = 300
+  local DS = ns.HerbByItem[248821]
+  check("Demonsage without a price still gets a line", (ns.NodeLine(DS, 9001) or ""):find("no price yet", 1, true))
+  prices[248821], prices[248823] = 9000, 1000
+  zone = 9002; ns.Invalidate()
+  check("a cave in Hyjal counts as Hyjal", ns.CurrentZone() == 9001 and ns.ZONES[9001] ~= nil)
+  local tip = GameTooltip
+  local lines, oldAdd = {}, tip.AddLine
+  tip.AddLine = function(_, t) lines[#lines + 1] = t end
+  ns.NodeTipObject(tip, { lines = { { leftText = "Demonsage" } } })
+  tip.AddLine = oldAdd
+  check("Demonsage node tooltip", (lines[1] or ""):find("#1 of 2 here", 1, true))
+  zone = 9003
+  check("an unknown zone isn't taken for its continent", ns.CurrentZone() == 9003 and ns.ZONES[9003] == nil)
+  check("an unknown zone is kept once picked in", ns.AddZone(9003, true) and ns.ZONES[9003] ~= nil and not ns.AddZone(1414, true))
+  ns.Refresh()
+  C_Map.GetMapInfo, zone, ns.char.skill = oldInfo, oldZone, oldSkill
+  prices[248821], prices[248823] = nil, nil; ns.Invalidate()
+end
+
 -- without any of the optional addons
 Auctionator, AuctionLedgerDB, GatherMate2HerbDB, TomTom = nil, nil, nil, nil
 ns.Refresh()
 local bare = ns.Info(KB)
+do  -- icons: this client has only the C_Item functions
+    local oldC, oldG, oldI, oldInfo = C_Item, GetItemIcon, GetItemInfoInstant, GetItemInfo
+    GetItemIcon, GetItemInfoInstant, GetItemInfo = false, false, false
+    C_Item = { GetItemIconByID = function(id) return 1000 + id end }
+    check("icon from C_Item", ns.ItemIcon(5) == 1005)
+    C_Item = { GetItemIconByID = function() return 134400 end, GetItemInfoInstant = function(id) return id, "", "", "", 77 end }
+    check("icon past a question mark", ns.ItemIcon(5) == 77)
+    C_Item = {}
+    check("question mark when nothing knows it", ns.ItemIcon(5) == "Interface\\Icons\\INV_Misc_QuestionMark")
+    C_Item, GetItemIcon, GetItemInfoInstant, GetItemInfo = oldC, oldG, oldI, oldInfo
+end
 check("no prices without Auctionator", bare.price == nil and bare.node == nil and bare.ledger == nil)
 check("zones still listed", #ns.Zones(KB) >= #KB.zones)
 check("top is empty", #ns.Top(5) == 0)
+ns.RefreshPrices(); check("graph without prices", said(ns.priceUI.empty) ~= "")
 ''')
 n = l.eval("failed()")
 print("\n%s" % ("all passed" if n == 0 else "%d FAILED" % n))

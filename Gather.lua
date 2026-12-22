@@ -83,10 +83,12 @@ local function ReadLoot()
     for id, qty in pairs(items) do l.items[id] = (l.items[id] or 0) + qty end
     local zone = ns.CurrentZone()
     if zone then
+        ns.AddZone(zone, true)
         local p = ns.db.picked[node.id]
         if not p then p = {}; ns.db.picked[node.id] = p end
         p[zone] = (p[zone] or 0) + 1
     end
+    if ns.SessionAdd then ns.SessionAdd(node, items, zone) end
     if ns.Refresh then ns.Refresh() end
     return node, items
 end

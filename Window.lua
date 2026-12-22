@@ -7,41 +7,33 @@
 local _, ns = ...
 local ItemIcon, ItemName, Money, print_, ZoneName = ns.ItemIcon, ns.ItemName, ns.Money, ns.print_, ns.ZoneName
 
-local WHITE = "Interface\\Buttons\\WHITE8X8"
-local ACCENT = { 1.0, 0.72, 0.25 }
-local W, PAD, ROW_H, MAX_ROWS, TOP = 540, 12, 18, 18, 66
+local Style, ACCENT, LABEL, FAINT, PAD = ns.Style, ns.ACCENT, ns.LABEL, ns.FAINT, ns.PAD
+local Text = Style.Text
+
+local W, ROW_H, MAX_ROWS = 484, 18, 18
+local TABS_Y = ns.CARD_BOTTOM + 8        -- the views, under the card
+local HEAD_Y = TABS_Y + 18               -- the column headers
+local TOP = HEAD_Y + 16                  -- the first row
 local MAX_WAYPOINTS = 30
 local GO, SKIP = 0.6, 0.25   -- a node worth this share of the best one here or more: go for it; less than SKIP: skip it
 local GREY, GREEN, AMBER, RED = "|cff8a8f99", "|cff66e07a", "|cffffc040", "|cffe06060"
-
-local function Text(parent, font)
-    local t = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
-    t:SetJustifyH("LEFT")
-    return t
-end
+local PLAIN = "|cffe6e6e6"   -- names with no verdict
 
 -- the columns, right-aligned from the row's right edge: key, header, width, offset, sort key.
 -- The first one is the skill in All, and the share of the zone's nodes in Here and in a zone's herbs.
 local COLUMNS = {
-    { "skill", "Skill", 34, -320, "skill" },
-    { "price", "Price", 86, -230, "price" },
-    { "trend", "Trend", 44, -182, "trend" },
-    { "node", "Per node", 96, -82, "node" },
-    { "sells", "Sells", 40, -38 },
-    { "have", "Have", 34, 0 },
+    { "skill", "Skill", 36, -254, "skill" },
+    { "price", "Price", 66, -184, "price" },
+    { "trend", "Trend", 40, -140, "trend" },
+    { "node", "Per node", 62, -74, "node" },
+    { "sells", "Sells", 36, -34 },
+    { "have", "Have", 30, 0 },
 }
 
--- money short enough for a column: gold and silver, or silver and copper
-local GOLD = "|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t"
-local SILVER = "|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t"
-local COPPER = "|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t"
+-- money short enough for a column or a tile: gold and silver, or silver and copper
 local function Coins(c)
     if not c then return GREY .. "-|r" end
-    c = math.floor(c + 0.5)
-    local g, s, cc = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
-    if g > 0 then return string.format("%d%s %02d%s", g, GOLD, s, SILVER) end
-    if s > 0 then return string.format("%d%s %02d%s", s, SILVER, cc, COPPER) end
-    return cc .. COPPER
+    return ns.ShortMoney(c + 0.5)
 end
 
 local function Pct(x) return string.format("%+d%%", math.floor(x * 100 + (x >= 0 and 0.5 or -0.5))) end
@@ -61,6 +53,7 @@ end
 
 -- go for it / worth it / skip, from a herb's node against the best node in the zone
 local function Verdict(e)
+    if e and e.info.herb.always then return GREEN, "always pick" end   -- Black Lotus, priced or not
     if not (e and e.ratio) then return GREY, "no price" end
     if e.ratio >= GO then return GREEN, e.rank == 1 and "best here" or "go for it" end
     if e.ratio < SKIP then return GREY, "skip" end
@@ -105,7 +98,7 @@ local BagsTooltip
 
 local function Levels(map)
     local lv = ns.ZONES[map]
-    return lv and (GREY .. "  " .. lv[2] .. "-" .. lv[3] .. "|r") or ""
+    return lv and lv[2] and (GREY .. "  " .. lv[2] .. "-" .. lv[3] .. "|r") or ""
 end
 
 ---------------------------------------------------------------------------
@@ -189,13 +182,10 @@ local function HerbTooltip(row, i, e, map)
         or string.format("A typical node, until you've picked %d (%d so far).", ns.LEARN_AFTER, i.nodesPicked))
     if #(i.extras or {}) > 0 then
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Its nodes also give", ACCENT[1], ACCENT[2], ACCENT[3])
+        GameTooltip:AddLine("Its nodes may also give", ACCENT[1], ACCENT[2], ACCENT[3])
         for _, x in ipairs(i.extras) do
-            Line(QualityName(x.id, x.quality), Often(x.rate) .. (x.price and ("  " .. GREY .. "worth|r " .. Money(x.value)) or ""))
-        end
-        if i.learnedExtras then
-            Note(string.format("Secondaries you've had count over at least %d nodes, so one lucky drop doesn't count "
-                .. "as one in every node.", ns.RARE_OVER))
+            Line(QualityName(x.id, x.quality), Often(x.rate) .. (x.price and (GREY .. ",|r " .. Money(x.price) .. GREY .. " each, adds|r "
+                .. Money(x.value) .. GREY .. " a node|r") or (GREY .. ", no price|r")))
         end
     end
     if i.node then Line("A node is worth", Money(i.node) .. ((ns.db.extras or #(i.extras or {}) == 0) and "" or " (herb only)")) end
@@ -214,6 +204,7 @@ local function HerbTooltip(row, i, e, map)
     end
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine("Click: where it grows", 0.5, 0.5, 0.5)
+    GameTooltip:AddLine("Click its trend: the price by day or hour", 0.5, 0.5, 0.5)
     if map then GameTooltip:AddLine("Shift-click: waypoints to its nodes in " .. ZoneName(map), 0.5, 0.5, 0.5) end
     GameTooltip:Show()
 end
@@ -223,7 +214,7 @@ local function ZoneTooltip(row, z, h)
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
     GameTooltip:AddLine(ZoneName(z.map), 1, 1, 1)
     local lv = ns.ZONES[z.map]
-    if lv then Line("Zone level", lv[2] .. "-" .. lv[3]) end
+    if lv and lv[2] then Line("Zone level", lv[2] .. "-" .. lv[3]) end
     if z.picked > 0 then Line("You picked " .. ItemName(h.id) .. " here", z.picked .. " times") end
     if z.known > 0 then Line("Nodes on GatherMate2's map", tostring(z.known)) end
     if z.picked == 0 and z.known == 0 then Note("From the starting list: it grows here, but you haven't found it here yet.") end
@@ -236,11 +227,11 @@ local function ZoneTooltip(row, z, h)
 end
 
 -- a zone in the Zones view: what an average node is worth there, and its herbs
-local function AreaTooltip(row, s)
-    GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+local function AreaTooltip(row, s, anchor)
+    GameTooltip:SetOwner(row, anchor or "ANCHOR_RIGHT")
     GameTooltip:AddLine(ZoneName(s.map), 1, 1, 1)
     local lv = ns.ZONES[s.map]
-    if lv then Line("Zone level", lv[2] .. "-" .. lv[3]) end
+    if lv and lv[2] then Line("Zone level", lv[2] .. "-" .. lv[3]) end
     Line("An average node here", Money(s.avg))
     if s.guess then
         Note("No nodes known here yet, so every herb that grows here counts the same. Pick some, or let GatherMate2 "
@@ -255,14 +246,14 @@ local function AreaTooltip(row, s)
             (GREY .. "  " .. math.floor(e.share * 100 + 0.5) .. "% of nodes|r")), Money(e.info.node), 1, 1, 1, 1, 1, 1)
     end
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("Click: its herbs. Shift-click: open the map", 0.5, 0.5, 0.5)
+    if not anchor then GameTooltip:AddLine("Click: its herbs. Shift-click: open the map", 0.5, 0.5, 0.5) end
     GameTooltip:Show()
 end
 
 -- the herbs in your bags and bank, each with what it's worth
 BagsTooltip = function(owner)
     local inv = ns.Inventory()
-    GameTooltip:SetOwner(owner, "ANCHOR_TOPRIGHT")
+    GameTooltip:SetOwner(owner, "ANCHOR_BOTTOM")
     GameTooltip:AddLine("Herbs in your bags and bank", ACCENT[1], ACCENT[2], ACCENT[3])
     if #inv.items == 0 then
         Note("None.")
@@ -291,13 +282,6 @@ local selected, openArea = nil, nil   -- the herb whose zones are open; the zone
 --   { text = "..." }
 local lines = {}
 
-local function ApplyLook()
-    local a = ns.db.alpha or 0.85
-    ui:SetBackdropColor(0.06, 0.07, 0.09, a)
-    ui:SetBackdropBorderColor(0, 0, 0, math.min(1, a + 0.2))
-    ui:SetScale(ns.db.scale or 1)
-end
-
 local function OnRowClick(self)
     local l = self.line
     if not l then return end
@@ -321,87 +305,80 @@ local function SetView(v)
     ns.Refresh()
 end
 
+-- the tiles' tooltips: the zone you're in, your Herbalism, what you carry
+local TIPS = {
+    function(self)
+        local s = ns.ZoneSummary(ns.CurrentZone())
+        if s and s.avg then AreaTooltip(self, s, "ANCHOR_BOTTOM") end
+    end,
+    function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine("The best zones for you", ACCENT[1], ACCENT[2], ACCENT[3])
+        local here = ns.CurrentZone()
+        for k, s in ipairs(ns.ZoneRanking()) do
+            if k <= 5 or s.map == here then
+                Line((s.map == here and GREEN or "") .. k .. ". " .. ZoneName(s.map) .. (s.map == here and "|r" or ""), Money(s.avg))
+            end
+        end
+        Note("By what an average node is worth.")
+        GameTooltip:Show()
+    end,
+    function(self)
+        local skill, max = ns.char and ns.char.skill, ns.char and ns.char.max
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine("Herbalism", ACCENT[1], ACCENT[2], ACCENT[3])
+        Line("Your skill", skill and (skill .. " / " .. (max or 300)) or "not learned")
+        Line("Prices from Auctionator", ns.API() and "yes" or (RED .. "not installed|r"))
+        Line("Your sales from Auction Ledger", ns.LedgerReady() and "yes" or "no")
+        Line("Nodes from GatherMate2", ns.GMReady() and "yes" or "no")
+        GameTooltip:Show()
+    end,
+    function(self) BagsTooltip(self) end,
+}
+
 ns.BuildWindow = function()
     if ui then return end
-    ui = CreateFrame("Frame", "HerbScoutFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    ui = Style.Window({ name = "HerbScoutFrame", width = W, icon = ns.ICON, posKey = "point",
+        place = function(f) f:SetPoint("CENTER", 0, 80) end, onClose = function() ns.db.hidden = true end })
     ns.ui = ui
-    ui:SetSize(W, 120)
-    local p = ns.db.point
-    if p then ui:SetPoint(p[1], UIParent, p[3], p[4], p[5]) else ui:SetPoint("CENTER", 0, 80) end
-    ui:SetFrameStrata("MEDIUM")
-    ui:SetMovable(true); ui:EnableMouse(true); ui:SetClampedToScreen(true)
-    ui:RegisterForDrag("LeftButton")
-    ui:SetScript("OnDragStart", function(self) if not ns.db.locked then self:StartMoving() end end)
-    ui:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        local a, _, b, x, y = self:GetPoint()
-        ns.db.point = { a, nil, b, x, y }
-    end)
-    ui:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
-    ApplyLook()
     table.insert(UISpecialFrames, "HerbScoutFrame")   -- Escape closes it
-    ui:SetScript("OnHide", function() GameTooltip:Hide() end)
 
-    local line = ui:CreateTexture(nil, "ARTWORK")
-    line:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], 1)
-    line:SetPoint("TOPLEFT"); line:SetPoint("TOPRIGHT"); line:SetHeight(2)
-    local title = Text(ui, "GameFontNormal")
-    title:SetPoint("TOPLEFT", PAD, -10); title:SetText("Herb Scout")
-    title:SetTextColor(ACCENT[1], ACCENT[2], ACCENT[3])
-    local x = CreateFrame("Button", nil, ui, "UIPanelCloseButton")
-    x:SetPoint("TOPRIGHT", 2, 2); x:SetSize(26, 26)
-    x:SetScript("OnClick", function() ns.db.hidden = true; ui:Hide() end)
-    local gear = CreateFrame("Button", nil, ui)
-    gear:SetSize(14, 14); gear:SetPoint("RIGHT", x, "LEFT", -2, 0)
-    gear:SetNormalTexture("Interface\\Buttons\\UI-OptionsButton")
-    gear:SetScript("OnClick", function() pcall(ns.OpenConfig) end)
+    -- header, left of the gear
+    local scan = Style.TextButton(ui, "Scan", 34, "RIGHT", "Search the auction house for every herb with Auctionator, so the "
+        .. "prices are fresh. The auction house must be open.", function() ns.ScanNow() end)
+    scan:SetPoint("RIGHT", ui.gear, "LEFT", -10, 0)
+    local session = Style.TextButton(ui, "Session", 50, "RIGHT", "The farming session: what this run has given you, per hour, "
+        .. "and your past runs.", function() ns.ToggleSession() end)
+    session:SetPoint("RIGHT", scan, "LEFT", -8, 0)
 
-    local function TextButton(label, tip, onClick)
-        local b = CreateFrame("Button", nil, ui)
-        b:SetSize(60, 14)
-        b.text = Text(b, "GameFontNormalSmall"); b.text:SetAllPoints(); b.text:SetText(label)
-        b:SetScript("OnClick", onClick)
-        b:SetScript("OnEnter", function(self)
-            self.text:SetTextColor(1, 1, 1)
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:AddLine(type(tip) == "function" and tip() or tip, 0.8, 0.8, 0.8, true)
-            GameTooltip:Show()
-        end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide(); ns.RefreshWindow() end)
-        return b
+    Style.Tiles(ui, W, TIPS)
+    Style.Card(ui, W)
+    Style.SetAccent(ui, ACCENT[1], ACCENT[2], ACCENT[3])
+
+    -- the views, under the card
+    for i, v in ipairs({ { "here", "Here", "The herbs in the zone you're in: what to go for and what to skip." },
+                         { "all", "All", "Every herb, with its price, trend and what a node is worth." },
+                         { "zones", "Zones", "Every zone by what an average node there is worth to you: where to farm." } }) do
+        local b = Style.TextButton(ui, v[2], 40, "LEFT", v[3], function() SetView(v[1]) end)
+        b:SetPoint("TOPLEFT", PAD + (i - 1) * 46, -TABS_Y)
+        b.view = v[1]
+        tabs[i] = b
     end
-    local scan = TextButton("Scan", "Search the auction house for every herb with Auctionator, so the prices are fresh. "
-        .. "The auction house must be open.", function() ns.ScanNow() end)
-    scan:SetPoint("RIGHT", gear, "LEFT", -10, 0); scan.text:SetJustifyH("RIGHT")
-    ui.filter = TextButton("", function()
+    ui.filter = Style.TextButton(ui, "", 70, "RIGHT", function()
         return ns.db.onlyPickable and "Showing the herbs your Herbalism can pick. Click to show every herb."
             or "Showing every herb. Click to show only the ones your Herbalism can pick."
     end, function() ns.db.onlyPickable = not ns.db.onlyPickable; ns.Refresh() end)
-    ui.filter:SetPoint("RIGHT", scan, "LEFT", -10, 0); ui.filter.text:SetJustifyH("RIGHT")
-
-    -- the views, after the title
-    local prev = title
-    for _, v in ipairs({ { "here", "Here", "The herbs in the zone you're in: what to go for and what to skip." },
-                         { "all", "All", "Every herb, with its price, trend and what a node is worth." },
-                         { "zones", "Zones", "Every zone by what an average node there is worth to you: where to farm." } }) do
-        local b = TextButton(v[2], v[3], function() SetView(v[1]) end)
-        b:SetWidth(44); b:SetPoint("LEFT", prev, "RIGHT", prev == title and 18 or 4, 0)
-        b.view = v[1]
-        tabs[#tabs + 1] = b
-        prev = b
-    end
-
-    ui.status = Text(ui); ui.status:SetPoint("TOPLEFT", PAD, -30); ui.status:SetWidth(W - PAD * 2)
-    ui.status:SetTextColor(0.6, 0.62, 0.68)
+    ui.filter:SetPoint("TOPRIGHT", -PAD, -TABS_Y)
 
     -- column headers: click one to sort by it (All view)
     local headRow = CreateFrame("Frame", nil, ui)
-    headRow:SetSize(W - PAD * 2, 14); headRow:SetPoint("TOPLEFT", PAD, -48)
-    local function Head(key, label, sortKey, anchorFn)
+    headRow:SetSize(W - PAD * 2, 14); headRow:SetPoint("TOPLEFT", PAD, -HEAD_Y)
+    local function Head(key, label, sortKey, justify, width, point, x)
         local b = CreateFrame("Button", nil, headRow)
-        b.text = Text(b, "GameFontNormalSmall"); b.text:SetAllPoints(); b.text:SetText(label)
-        anchorFn(b)
-        b.sortKey, b.key = sortKey, key
+        b:SetSize(width, 14); b:SetPoint(point, x, 0)
+        b.text = Text(b, "GameFontNormalSmall", justify); b.text:SetAllPoints(); b.text:SetText(label)
+        b.text:SetTextColor(LABEL[1], LABEL[2], LABEL[3])
+        b.sortKey = sortKey
         if sortKey then
             b:SetScript("OnClick", function()
                 if ns.db.view ~= "all" then return end
@@ -411,13 +388,11 @@ ns.BuildWindow = function()
             b:SetScript("OnLeave", function() ns.RefreshWindow() end)
         end
         heads[key] = b
-        return b
     end
-    Head("name", "Herb", "name", function(b) b:SetSize(150, 14); b:SetPoint("LEFT", 18, 0) end)
-    for _, c in ipairs(COLUMNS) do
-        local h = Head(c[1], c[2], c[5], function(b) b:SetSize(c[3], 14); b:SetPoint("RIGHT", c[4], 0) end)
-        h.text:SetJustifyH("RIGHT")
-    end
+    Head("name", "Herb", "name", "LEFT", 150, "LEFT", 0)
+    for _, c in ipairs(COLUMNS) do Head(c[1], c[2], c[5], "RIGHT", c[3], "RIGHT", c[4]) end
+    Head("mid", "Best herb", nil, "LEFT", 150, "LEFT", 196)   -- the zone list's own columns
+    Head("avg", "Avg node", nil, "RIGHT", 70, "RIGHT", 0)
 
     for i = 1, MAX_ROWS do
         local row = CreateFrame("Button", nil, ui)
@@ -437,12 +412,30 @@ ns.BuildWindow = function()
             local t = Text(row); t:SetPoint("RIGHT", c[4], 0); t:SetWidth(c[3]); t:SetJustifyH("RIGHT")
             row.cols[c[1]] = t
         end
+        -- the trend is a button of its own: what it means on hover, the price graph on click
+        local tb = CreateFrame("Button", nil, row)
+        tb:SetSize(44, ROW_H); tb:SetPoint("RIGHT", row.cols.trend, "RIGHT", 2, 0)
+        local under = tb:CreateTexture(nil, "HIGHLIGHT")
+        under:SetPoint("BOTTOMLEFT", 2, 1); under:SetPoint("BOTTOMRIGHT", -2, 1); under:SetHeight(1)
+        under:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], 0.9)
+        tb:SetScript("OnEnter", function(self)
+            local l = row.line
+            if l and l.info then ns.TrendTooltip(self, l.info, true) end
+        end)
+        tb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        tb:SetScript("OnClick", function()
+            local l = row.line
+            if l and l.info then ns.TogglePrices(l.info.herb) end
+        end)
+        row.trendBtn = tb
         -- a herb's zone: name and levels on the left, what's known there on the right
-        row.zone = Text(row); row.zone:SetPoint("LEFT", 30, 0); row.zone:SetWidth(240)
-        row.where = Text(row); row.where:SetPoint("RIGHT", 0, 0); row.where:SetWidth(240); row.where:SetJustifyH("RIGHT")
+        row.zone = Text(row); row.zone:SetPoint("LEFT", 30, 0); row.zone:SetWidth(210)
+        row.where = Text(row); row.where:SetPoint("RIGHT", 0, 0); row.where:SetWidth(210); row.where:SetJustifyH("RIGHT")
         -- a zone in the Zones view: name, its best herb and nodes, what an average node is worth
-        row.area = Text(row); row.area:SetPoint("LEFT", 4, 0); row.area:SetWidth(190)
-        row.mid = Text(row); row.mid:SetPoint("LEFT", 196, 0); row.mid:SetWidth(232)
+        row.area = Text(row); row.area:SetPoint("LEFT", 0, 0); row.area:SetWidth(190)
+        row.mid = Text(row); row.mid:SetPoint("LEFT", 196, 0); row.mid:SetWidth(192)
+        if row.mid.SetWordWrap then row.mid:SetWordWrap(false) end
+        row.avg = Text(row); row.avg:SetPoint("RIGHT", 0, 0); row.avg:SetWidth(70); row.avg:SetJustifyH("RIGHT")
         row:SetScript("OnEnter", function(self)
             local l = self.line
             if not l then return end
@@ -454,16 +447,9 @@ ns.BuildWindow = function()
         row:SetScript("OnClick", OnRowClick)
         rows[i] = row
     end
-    ui.footer = Text(ui); ui.footer:SetPoint("BOTTOMLEFT", PAD, 8); ui.footer:SetTextColor(0.5, 0.52, 0.58)
-    ui.footer:SetWidth(W - PAD * 2 - 150)
+    ui.footer = Text(ui, "GameFontNormalSmall"); ui.footer:SetPoint("BOTTOMLEFT", PAD, PAD - 3)
+    ui.footer:SetTextColor(FAINT[1], FAINT[2], FAINT[3]); ui.footer:SetWidth(W - PAD * 2)
     if ui.footer.SetWordWrap then ui.footer:SetWordWrap(false) end
-
-    -- what the herbs in your bags and bank are worth; hover for each one
-    ui.bags = CreateFrame("Button", nil, ui)
-    ui.bags:SetSize(150, 14); ui.bags:SetPoint("BOTTOMRIGHT", -PAD, 7)
-    ui.bags.text = Text(ui.bags); ui.bags.text:SetAllPoints(); ui.bags.text:SetJustifyH("RIGHT")
-    ui.bags:SetScript("OnEnter", function(self) BagsTooltip(self) end)
-    ui.bags:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     ui:EnableMouseWheel(true)
     ui:SetScript("OnMouseWheel", function(_, delta)
@@ -501,94 +487,132 @@ local function AddAreas(n)
     end
 end
 
-local function SkillText()
-    local skill, max = ns.char and ns.char.skill, ns.char and ns.char.max
-    return skill and string.format("Herbalism %d/%d", skill, max or 300) or (RED .. "No Herbalism|r")
-end
-
+-- fills the list for the view on show. Returns the window's title, the card ({ title, sub, icon = item ID }), and
+-- whether the list is zones (they have their own columns)
 local function Build()
     wipe(lines)
-    local view, sep = ns.db.view or "here", GREY .. "  ·  |r"
-    if not ns.API() then
-        lines[1] = { text = RED .. "Auctionator isn't installed: no prices, so nothing to rank.|r" }
-    end
+    local view, sep = ns.db.view or "here", "  ·  "
+    local ranking = ns.ZoneRanking()
+    local card
+    if not ns.API() then card = { "No prices", "Install Auctionator: without prices there's nothing to rank" }
+    elseif not ranking[1] then card = { "No prices yet", "Open the auction house and click Scan" } end
     if view == "here" then
         local map = ns.CurrentZone()
         local s = map and ns.ZONES[map] and ns.ZoneSummary(map)
+        local title = map and ZoneName(map) or "Herb Scout"
         if s and #s.herbs > 0 then
-            local status = GREEN .. ZoneName(map) .. "|r"
-            if s.avg then status = status .. sep .. "average node " .. Coins(s.avg) end
-            if s.best then status = status .. sep .. "best: " .. ItemName(s.best.info.herb.id) end
-            if s.guess then status = status .. sep .. AMBER .. "no nodes known here yet|r" end
             AddZoneHerbs(s)
-            return status
+            local e = s.best
+            if e then
+                card = { ItemName(e.info.herb.id), "Best here: " .. Coins(e.info.node) .. " a node" .. sep .. (s.guess
+                    and "no nodes known here yet"
+                    or (math.floor(e.share * 100 + 0.5) .. "% of the " .. s.nodes .. " nodes known here")), e.info.herb.id }
+            end
+            return title, card or { title, #s.herbs .. " herbs grow here, none with a price yet" }, false
         end
-        lines[#lines + 1] = { text = "Nothing you can pick grows in " .. (map and ZoneName(map) or "this zone")
-            .. ". The best zones for you:" }
         AddAreas(10)
-        return SkillText()
+        if ranking[1] then
+            card = { "Nothing to pick here", "Best zone for you: " .. ZoneName(ranking[1].map) .. ", "
+                .. Coins(ranking[1].avg) .. " a node" }
+        end
+        return title, card, true
     elseif view == "zones" then
         AddAreas()
-        return SkillText() .. sep .. "zones by what an average node is worth to you"
+        local s = ranking[1]
+        if s then
+            card = { ZoneName(s.map), "Best zone for you: " .. Coins(s.avg) .. " a node" .. (s.best and (sep .. "best herb "
+                .. ItemName(s.best.info.herb.id)) or ""), s.best and s.best.info.herb.id }
+        end
+        return "Where to farm", card, true
     end
-    local list = ns.List()
-    for _, i in ipairs(list) do AddHerb(i) end
-    if #list == 0 then lines[#lines + 1] = { text = "No herbs to show. Learn Herbalism, or click \"Can pick\" to see them all." } end
-    local parts = { SkillText() }
-    if ns.LedgerReady() then parts[#parts + 1] = "Auction Ledger" end
-    if ns.GMReady() then parts[#parts + 1] = "GatherMate2" end
-    return table.concat(parts, sep)
+    local best
+    for _, i in ipairs(ns.List()) do
+        AddHerb(i)
+        if i.node and (not best or i.node > best.node) then best = i end
+    end
+    if #lines == 0 then lines[1] = { text = "No herbs to show. Learn Herbalism, or click \"Can pick\" to see them all." } end
+    if best then
+        local z = ns.Zones(best.herb)[1]
+        card = { ItemName(best.herb.id), "Worth the most: " .. Coins(best.node) .. " a node"
+            .. (z and (sep .. "grows in " .. ZoneName(z.map)) or ""), best.herb.id }
+    end
+    return "Every herb", card, false
 end
 
-local function DrawHerb(row, l)
+local function DrawHerb(row, l, areas)
     local i, h, e = l.info, l.info.herb, l.entry
     local skill = ns.char.skill
     row.icon:SetTexture(ItemIcon(h.id))
-    local name = ItemName(h.id)
     local dim = skill and not i.canPick
-    if e then
-        local color = Verdict(e)
+    local share
+    local color = dim and GREY or PLAIN
+    if e then   -- in a zone: green go for it, white worth it, grey skip
+        color = Verdict(e)
         dim = color == GREY
-        row.name:SetText(color .. name .. "|r" .. ExtraIcons(i))
-        local s = ns.ZoneSummary(l.map)
-        row.cols.skill:SetText(s.guess and (GREY .. "?|r") or (GREY .. math.floor(e.share * 100 + 0.5) .. "%|r"))
+        share = ns.ZoneSummary(l.map).guess and "?" or (math.floor(e.share * 100 + 0.5) .. "%")
+        row.cols.skill:SetText(GREY .. share .. "|r")
     else
-        row.name:SetText((dim and (GREY .. name .. "|r") or name) .. ExtraIcons(i))
         row.cols.skill:SetText(skill and skill < h.skill and (RED .. h.skill .. "|r") or (GREY .. h.skill .. "|r"))
     end
+    row.name:SetText(color .. ItemName(h.id) .. "|r" .. ExtraIcons(i))
     row.icon:SetAlpha(dim and 0.5 or 1)
-    row.cols.price:SetText(i.price and ((i.priceFrom == "ledger" and "~" or "") .. Coins(i.price)) or (GREY .. "-|r"))
+    if areas then   -- under a zone, in the zone list's columns
+        row.mid:SetText(GREY .. share .. " of nodes|r")
+        row.avg:SetText(Coins(i.node))
+        return
+    end
+    row.cols.price:SetText((i.priceFrom == "ledger" and "~" or "") .. Coins(i.price))
     row.cols.trend:SetText(TrendText(i.trend))
-    row.cols.node:SetText(dim and (GREY .. Coins(i.node) .. "|r") or Coins(i.node))
+    row.cols.node:SetText(Coins(i.node))
     row.cols.sells:SetText(SellsText(i.ledger))
     row.cols.have:SetText(i.have and i.have > 0 and tostring(i.have) or (GREY .. "-|r"))
 end
 
 local function DrawArea(row, s)
     local here = s.map == ns.CurrentZone()
-    row.area:SetText((here and GREEN or "") .. ZoneName(s.map) .. (here and "|r" or "") .. Levels(s.map))
-    local mid = s.best and ("best " .. ItemName(s.best.info.herb.id)) or ""
-    mid = mid .. GREY .. (s.guess and "  ·  no nodes known" or ("  ·  " .. s.nodes .. " nodes known")) .. "|r"
-    row.mid:SetText(mid)
-    row.cols.node:SetText(Coins(s.avg))
+    row.area:SetText((here and GREEN or PLAIN) .. ZoneName(s.map) .. "|r" .. Levels(s.map))
+    row.mid:SetText((s.best and ItemName(s.best.info.herb.id) or "")
+        .. GREY .. (s.guess and "  ·  none known" or ("  ·  " .. s.nodes .. " nodes")) .. "|r")
+    row.avg:SetText(Coins(s.avg))
+end
+
+-- the tiles: what an average node is worth where you are, how the zone ranks, your Herbalism, what you carry
+local function DrawTiles()
+    local T, map, ranking = ui.tiles, ns.CurrentZone(), ns.ZoneRanking()
+    local s = map and ns.ZONES[map] and ns.ZoneSummary(map)
+    local rank
+    for k, z in ipairs(ranking) do if z.map == map then rank = k; break end end
+    Style.SetTile(T[1], s and s.avg and Coins(s.avg) or "-", "a node")
+    Style.SetTile(T[2], rank and ("#" .. rank) or "-", "zone", rank and ("of " .. #ranking) or nil)
+    local skill, max = ns.char.skill, ns.char.max
+    Style.SetTile(T[3], skill or "-", "skill", skill and ("of " .. (max or 300)) or nil)
+    local inv = ns.Inventory()
+    Style.SetTile(T[4], inv.total > 0 and Coins(inv.total) or "-", "on you")
 end
 
 ns.RefreshWindow = function()
     if not ui or not ns.char then return end
     local view = ns.db.view or "here"
-    ui.status:SetText(Build())
+    local title, card, areas = Build()
+    ui.title:SetText(title)
+    DrawTiles()
+    card = card or { "Herb Scout", "" }
+    ui.cardTitle:SetText(card[1]); ui.cardSub:SetText(card[2])
+    ui.cardIcon:SetShown(card[3] ~= nil)
+    if card[3] then ui.cardIcon:SetTexture(ItemIcon(card[3])) end
     ui.filter:SetShown(view == "all")
     ui.filter.text:SetText(ns.db.onlyPickable and "Can pick" or "All herbs")
     for _, b in ipairs(tabs) do
-        if b.view == view then b.text:SetTextColor(1, 1, 1) else b.text:SetTextColor(ACCENT[1], ACCENT[2], ACCENT[3]) end
+        b.color = b.view == view and { 1, 1, 1 } or ACCENT
+        b.text:SetTextColor(b.color[1], b.color[2], b.color[3])
     end
     heads.skill.text:SetText(view == "all" and "Skill" or "Nodes")
-    heads.node.text:SetText(view == "zones" and "Avg node" or "Per node")
-    heads.name.text:SetText(view == "zones" and "Zone" or "Herb")
-    for _, key in ipairs({ "skill", "price", "trend", "sells", "have" }) do heads[key]:SetShown(view ~= "zones") end
+    heads.name.text:SetText(areas and "Zone" or "Herb")
+    for _, c in ipairs(COLUMNS) do heads[c[1]]:SetShown(not areas) end
+    heads.mid:SetShown(areas); heads.avg:SetShown(areas)
     for _, b in pairs(heads) do
-        if view == "all" and b.sortKey == ns.db.sort then b.text:SetTextColor(1, 1, 1)
-        else b.text:SetTextColor(ACCENT[1], ACCENT[2], ACCENT[3]) end
+        local c = view == "all" and b.sortKey and b.sortKey == ns.db.sort and { 1, 1, 1 } or LABEL
+        b.text:SetTextColor(c[1], c[2], c[3])
     end
     scroll = math.max(0, math.min(scroll, #lines - MAX_ROWS))
 
@@ -601,43 +625,43 @@ ns.RefreshWindow = function()
         else
             shown = r
             row:Show()
-            local isHerb = l.info ~= nil
+            local isHerb, isArea = l.info ~= nil, l.area ~= nil
             row.icon:SetShown(isHerb)
             row.name:SetShown(isHerb)
-            for k, t in pairs(row.cols) do t:SetShown(isHerb or (l.area ~= nil and k == "node")) end
+            for _, t in pairs(row.cols) do t:SetShown(isHerb and not areas) end
+            row.trendBtn:SetShown(isHerb and not areas)
             row.zone:SetShown(l.zone ~= nil or l.text ~= nil)
             row.where:SetShown(l.zone ~= nil)
-            row.area:SetShown(l.area ~= nil)
-            row.mid:SetShown(l.area ~= nil)
-            row.sel:SetShown((isHerb and selected == l.info.herb) or (l.area ~= nil and openArea == l.area.map))
+            row.area:SetShown(isArea)
+            row.mid:SetShown(isArea or (isHerb and areas))
+            row.avg:SetShown(isArea or (isHerb and areas))
+            row.sel:SetShown((isHerb and selected == l.info.herb) or (isArea and openArea == l.area.map))
             if l.text then
                 row.zone:SetWidth(W - PAD * 2 - 30); row.zone:SetText(GREY .. l.text .. "|r")
             elseif l.zone then
                 local z = l.zone
-                row.zone:SetWidth(240)
-                row.zone:SetText((z.here and GREEN or "") .. ZoneName(z.map) .. (z.here and "|r" or "") .. Levels(z.map))
+                row.zone:SetWidth(210)
+                row.zone:SetText((z.here and GREEN or PLAIN) .. ZoneName(z.map) .. "|r" .. Levels(z.map))
                 local bits = {}
                 if z.here then bits[#bits + 1] = GREEN .. "you are here|r" end
                 if z.picked > 0 then bits[#bits + 1] = "picked " .. z.picked end
                 if z.known > 0 then bits[#bits + 1] = z.known .. " on the map" end
                 if #bits == 0 then bits[1] = GREY .. "not found here yet|r" end
                 row.where:SetText(table.concat(bits, GREY .. " · |r"))
-            elseif l.area then
+            elseif isArea then
                 DrawArea(row, l.area)
             else
-                DrawHerb(row, l)
+                DrawHerb(row, l, areas)
             end
         end
     end
     local hint
-    if view == "here" then hint = "Green: go for it. Grey: skip. Shift-click: waypoints."
-    elseif view == "zones" then hint = "Click a zone for its herbs, Shift-click for its map."
+    if areas then hint = "Click a zone for its herbs, Shift-click for its map."
+    elseif view == "here" then hint = "Green: go for it. Grey: skip. Shift-click: waypoints."
     else hint = selected and "Click a zone for its map, Shift-click for waypoints."
         or "Click a herb for where it grows, a column to sort." end
     ui.footer:SetText((#lines > MAX_ROWS and "Scroll for more. " or "") .. hint)
-    local inv = ns.Inventory()
-    ui.bags.text:SetText(inv.total > 0 and (GREY .. "On you|r " .. Coins(inv.total)) or "")
-    ui:SetHeight(TOP + shown * ROW_H + 26)
+    ui:SetHeight(TOP + shown * ROW_H + 6 + 14 + PAD)
 end
 
 -- herbs' details arrived, or something they're counted from changed: redraw once, a moment later
@@ -655,7 +679,7 @@ ns.Refresh = function()
     ns.Invalidate()
     ns.RefreshWindow()
 end
-ns.ApplyLook = function() if ui then ApplyLook() end end
+ns.ApplyLook = function() if ui then Style.ApplyLook(ui) end end
 ns.ToggleWindow = function(show)
     if not ui then return end
     if show == nil then show = not ui:IsShown() end

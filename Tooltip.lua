@@ -56,7 +56,11 @@ end
 -- the line for one herb: "go for it: 1g 34s a node, #1 of 4 here"
 local function NodeLine(h, map)
     local i = ns.Info(h)
-    if not i.node then return nil end
+    if not i.node then
+        if not h.always then return "|cff999999no price yet|r" end   -- so it's clear the herb is known
+        local color, word = ns.Verdict({ info = i })   -- Black Lotus: worth a line without a price too
+        return color .. word .. "|r"
+    end
     local e, s = nil, nil
     if map then e, s = ns.RankIn(h, map) end
     if e then

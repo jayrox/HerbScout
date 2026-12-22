@@ -66,6 +66,80 @@ local function History(id)
     return { avg = sum / n, low = low, high = high, days = n, available = h[1].available, usual = usual, older = #older }
 end
 
+---------------------------------------------------------------------------
+-- The price graph's bars, oldest first: { low, high = the cheapest listing's lowest and highest in that time (nil when
+-- it wasn't seen), available, label, tip }
+---------------------------------------------------------------------------
+local KEEP_HOURS = 48   -- hours of noted prices kept
+
+local function DayZero()
+    return Auctionator and Auctionator.Constants and Auctionator.Constants.SCAN_DAY_0
+        or time({ year = 2020, month = 1, day = 1, hour = 0 })
+end
+
+-- the days the trend looks at: the TREND_DAYS up to the latest day Auctionator saw it
+local function PriceDays(id)
+    local db = Auctionator and Auctionator.Database
+    if not (db and db.GetPriceHistory) then return {} end
+    local ok, h = pcall(db.GetPriceHistory, db, tostring(id))
+    if not ok or type(h) ~= "table" or #h == 0 or not h[1].rawDay then return {} end
+    local byDay, newest, out = {}, h[1].rawDay, {}
+    for _, e in ipairs(h) do byDay[e.rawDay or 0] = e end
+    for day = newest - TREND_DAYS + 1, newest do
+        local e, t = byDay[day], DayZero() + day * 86400 + 43200   -- its noon, so a clock change can't move the date
+        local low = e and e.minSeen and e.minSeen > 0 and e.minSeen or nil
+        out[#out + 1] = { low = low, high = low and math.max(low, e.maxSeen or low), available = e and e.available,
+            label = date("%b %d", t), tip = date("%a %b %d", t) }
+    end
+    return out
+end
+
+-- the hours noted for this realm: { [item ID] = { [hour number] = { l, h, a } } }
+local function HourStore()
+    local realm = Auctionator and Auctionator.State and Auctionator.State.CurrentRealm
+    if type(realm) ~= "string" then realm = GetRealmName and GetRealmName() or "?" end
+    ns.db.hours = ns.db.hours or {}
+    ns.db.hours[realm] = ns.db.hours[realm] or {}
+    return ns.db.hours[realm]
+end
+
+-- Auctionator just recorded a price
+local isHerb
+local function NotePrice(key, price, available)
+    if not isHerb then isHerb = {}; for _, h in ipairs(ns.HERBS) do isHerb[h.id] = true end end
+    local id = tonumber(key)
+    if not (ns.db and id and isHerb[id] and type(price) == "number" and price > 0) then return end
+    local store, hour = HourStore(), math.floor(time() / 3600)
+    local hours = store[id]
+    if not hours then hours = {}; store[id] = hours end
+    local e = hours[hour]
+    if not e then
+        for k in pairs(hours) do if k <= hour - KEEP_HOURS then hours[k] = nil end end
+        e = { l = price, h = price }
+        hours[hour] = e
+    end
+    e.l, e.h = math.min(e.l, price), math.max(e.h, price)
+    if type(available) == "number" then e.a = math.max(e.a or 0, available) end
+end
+
+local function PriceHours(id)
+    local hours, now, out = HourStore()[id] or {}, math.floor(time() / 3600), {}
+    for hour = now - 23, now do
+        local e, t = hours[hour], hour * 3600
+        out[#out + 1] = { low = e and e.l, high = e and e.h, available = e and e.a,
+            label = date("%H:00", t), tip = date("%a %H:00", t) }
+    end
+    return out
+end
+
+local hooked = false
+local function HookPrices()
+    local db = Auctionator and Auctionator.Database
+    if hooked or not (hooksecurefunc and db and db.SetPrice) then return end
+    hooked = true
+    hooksecurefunc(db, "SetPrice", function(_, ...) pcall(NotePrice, ...) end)
+end
+
 -- searches the auction house for every herb through Auctionator's Shopping tab, so their prices are fresh
 local function Scan()
     local api = API()
@@ -209,8 +283,9 @@ local function Quality(id)
 end
 
 local function Count(id)
-    if not GetItemCount then return 0 end
-    local ok, n = pcall(GetItemCount, id, true)
+    local get = (C_Item and C_Item.GetItemCount) or GetItemCount   -- the old global is gone on newer clients
+    if not get then return 0 end
+    local ok, n = pcall(get, id, true)
     n = ok and Plain(n)
     return type(n) == "number" and n or 0
 end
@@ -250,7 +325,6 @@ local function Info(h)
             local x = { id = id, rate = rate, price = p, value = p and rate * p or 0, quality = Quality(id),
                 listed = (h.extra and h.extra[id]) ~= nil }
             i.extras[#i.extras + 1] = x
-            if not x.listed then i.learnedExtras = true end
             if p and ns.db.extras then i.extraValue = i.extraValue + x.value end
         end
     end
@@ -356,13 +430,23 @@ local function ZoneSummary(map)
     for _, e in ipairs(s.herbs) do total = total + e.weight end
     for _, e in ipairs(s.herbs) do e.share = total > 0 and e.weight / total or 0 end
     table.sort(s.herbs, function(a, b)
+        local la, lb = a.info.herb.always or false, b.info.herb.always or false
+        if la ~= lb then return la end   -- Black Lotus first, whatever its price
         if (a.info.node or -1) ~= (b.info.node or -1) then return (a.info.node or -1) > (b.info.node or -1) end
         return a.info.herb.skill > b.info.herb.skill
     end)
-    s.best = s.herbs[1] and s.herbs[1].info.node and s.herbs[1] or nil
+    -- the best herb, and the best ordinary one: the others are judged against that, or a Black Lotus, worth many times
+    -- any other node, would make every one of them a skip
+    local bar
+    for _, e in ipairs(s.herbs) do
+        if e.info.node then
+            s.best = s.best or e
+            if not e.info.herb.always then bar = bar or e.info.node end
+        end
+    end
     for r, e in ipairs(s.herbs) do
         e.rank = r
-        e.ratio = (e.info.node and s.best) and e.info.node / s.best.info.node or nil
+        e.ratio = e.info.node and e.info.node / (bar or e.info.node) or nil
     end
     zoneCache[map] = s
     return s
@@ -420,9 +504,10 @@ local function Invalidate()
     gm = nil
 end
 
+ns.PriceDays, ns.PriceHours, ns.HookPrices = PriceDays, PriceHours, HookPrices
 ns.Price, ns.Age, ns.History, ns.Scan, ns.Ledger, ns.LedgerReady = Price, Age, History, Scan, Ledger, LedgerReady
 ns.GMReady, ns.GMCounts, ns.NodeSpots, ns.DecodeCoord, ns.Yield, ns.UnitPrice = GMReady, GMCounts, NodeSpots, DecodeCoord, Yield, UnitPrice
 ns.ZoneSummary, ns.ZoneRanking, ns.RankIn = ZoneSummary, ZoneRanking, RankIn
-ns.Inventory, ns.ExtraItems, ns.Quality, ns.RARE_OVER = Inventory, ExtraItems, Quality, RARE_OVER
+ns.Inventory, ns.ExtraItems, ns.Quality = Inventory, ExtraItems, Quality
 ns.Info, ns.Zones, ns.List, ns.Invalidate, ns.API, ns.LEARN_AFTER, ns.TREND_DAYS, ns.LEDGER_DAYS =
     Info, Zones, List, Invalidate, API, LEARN_AFTER, TREND_DAYS, LEDGER_DAYS

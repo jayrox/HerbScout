@@ -3,14 +3,7 @@
 local _, ns = ...
 local ICON, ItemName, Money, print_, Version, ZoneName = ns.ICON, ns.ItemName, ns.Money, ns.print_, ns.Version, ns.ZoneName
 
-local WHITE = "Interface\\Buttons\\WHITE8X8"
-local ACCENT = { 1.0, 0.72, 0.25 }
-
-local function Text(parent, font)
-    local t = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
-    t:SetJustifyH("LEFT")
-    return t
-end
+local WHITE, ACCENT, Text = ns.WHITE, ns.ACCENT, ns.Style.Text
 
 -- the best herbs to farm now: the ones you can pick, by what a node is worth
 local function Top(n)
@@ -37,7 +30,7 @@ local config
 ns.OpenConfig = function()
     if config then config:SetShown(not config:IsShown()); return end
     config = CreateFrame("Frame", "HerbScoutConfig", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    config:SetSize(300, 328)
+    config:SetSize(300, 356)
     config:SetPoint("CENTER")
     config:SetFrameStrata("DIALOG")
     config:SetMovable(true); config:EnableMouse(true); config:SetClampedToScreen(true)
@@ -75,10 +68,10 @@ ns.OpenConfig = function()
             if text then text:SetText(string.format(fmt, label, v)) end
         end)
     end
-    Slider("Scale", "Size", -58, 0.5, 2, 0.05, "%s: %.2f", function() return ns.db.scale or 1 end,
-        function(v) ns.db.scale = v; ns.ApplyLook() end)
-    Slider("Alpha", "Background", -104, 0, 1, 0.05, "%s: %.2f", function() return ns.db.alpha or 0.85 end,
-        function(v) ns.db.alpha = v; ns.ApplyLook() end)
+    Slider("Scale", "Size", -58, 0.5, 2, 0.05, "%s: %.2f", function() return ns.db.scale or ns.SCALE end,
+        function(v) ns.db.scale = v; ns.ApplyLook(); ns.ApplySessionLook() end)
+    Slider("Alpha", "Background", -104, 0, 1, 0.05, "%s: %.2f", function() return ns.db.alpha or ns.ALPHA end,
+        function(v) ns.db.alpha = v; ns.ApplyLook(); ns.ApplySessionLook() end)
 
     local function Check(name, label, y, get, set)
         local cb = CreateFrame("CheckButton", "HerbScoutConfig" .. name, config, "UICheckButtonTemplate")
@@ -94,13 +87,15 @@ ns.OpenConfig = function()
     Check("Lock", "Lock window position", -140, function() return ns.db.locked end, function(v) ns.db.locked = v end)
     Check("Pickable", "Only herbs my Herbalism can pick", -168, function() return ns.db.onlyPickable end,
         function(v) ns.db.onlyPickable = v; ns.Refresh() end)
-    Check("Extras", "Count secondaries (Swiftthistle, Black Lotus...)", -196, function() return ns.db.extras end,
+    Check("Extras", "Count secondaries in node value", -196, function() return ns.db.extras end,
         function(v) ns.db.extras = v; ns.Refresh() end)
     Check("NodeTips", "Value and rank on herb node tooltips", -224, function() return ns.db.nodeTips ~= false end,
         function(v) ns.db.nodeTips = v end)
     Check("Minimap", "Show minimap button", -252, function() return not ns.db.hideMinimap end,
         function(v) ns.db.hideMinimap = not v; ns.UpdateMinimapButton() end)
-    Check("Auto", "Open with the auction house", -280, function() return ns.db.autoShow end,
+    Check("SessionAuto", "Show session panel when gathering", -280, function() return ns.db.sessionAuto ~= false end,
+        function(v) ns.db.sessionAuto = v end)
+    Check("Auto", "Open with the auction house", -308, function() return ns.db.autoShow end,
         function(v) ns.db.autoShow = v or nil end)
 
     local ver = Text(config, "GameFontNormalSmall")
@@ -149,7 +144,9 @@ ns.UpdateMinimapButton = function()
         ring:SetSize(53, 53); ring:SetPoint("TOPLEFT")
         minimapBtn:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
         minimapBtn:SetScript("OnClick", function(_, button)
-            if button == "RightButton" then pcall(ns.OpenConfig) else ns.ToggleWindow() end
+            if button == "RightButton" then pcall(ns.OpenConfig)
+            elseif IsShiftKeyDown() then ns.ToggleSession()
+            else ns.ToggleWindow() end
         end)
         minimapBtn:SetScript("OnDragStart", function(self)
             self:SetScript("OnUpdate", function()
@@ -188,6 +185,7 @@ ns.UpdateMinimapButton = function()
             end
             GameTooltip:AddLine(" ")
             GameTooltip:AddLine("Click: show or hide the herb list", 0.8, 0.8, 0.8)
+            GameTooltip:AddLine("Shift-click: the farming session", 0.8, 0.8, 0.8)
             GameTooltip:AddLine("Right-click: settings", 0.8, 0.8, 0.8)
             GameTooltip:AddLine("Drag: move this button", 0.8, 0.8, 0.8)
             GameTooltip:Show()
@@ -244,7 +242,7 @@ StaticPopupDialogs["HERBSCOUT_FORGET"] = {
     timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
 }
 
-local HELP = "/herbscout [show | hide | here | all | zones | top | bags | find <herb> | scan | config | forget | debug]"
+local HELP = "/herbscout [show | hide | here | all | zones | session [new] | top | bags | find <herb> | price <herb> | scan | config | forget | debug]"
 
 SLASH_HERBSCOUT1 = "/herbscout"
 SLASH_HERBSCOUT2 = "/herbs"
@@ -261,6 +259,9 @@ SlashCmdList["HERBSCOUT"] = function(input)
         ns.db.hidden = false
         ns.SetView(cmd)
         ns.ToggleWindow(true)
+    elseif cmd == "session" then
+        if rest:lower() == "new" then ns.NewSession(); print_("New session: it starts with your next node.")
+        else ns.ToggleSession() end
     elseif cmd == "bags" or cmd == "worth" then
         ns.Invalidate()
         local inv = ns.Inventory()
@@ -275,6 +276,10 @@ SlashCmdList["HERBSCOUT"] = function(input)
         local h = rest ~= "" and Find(rest)
         if not h then print_("No herb called \"" .. rest .. "\"."); return end
         ns.SelectHerb(h)
+    elseif cmd == "price" or cmd == "trend" then
+        local h = rest ~= "" and Find(rest)
+        if not h then print_("No herb called \"" .. rest .. "\"."); return end
+        ns.TogglePrices(h)
     elseif cmd == "scan" then
         ns.ScanNow()
     elseif cmd == "config" or cmd == "settings" or cmd == "options" then
@@ -299,13 +304,17 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "PLAYER_LOGIN" then
         if not ns.db then ns.InitDB() end
         ns.Skill()
+        ns.FindZones()
         ns.BuildWindow()
+        ns.BuildSession()
         ns.UpdateMinimapButton()
         pcall(ns.RegisterOptions)
         ns.HookTooltips()
+        ns.HookPrices()
         -- the skill list isn't always filled in at login
         if C_Timer then C_Timer.After(3, function() ns.Skill(); ns.Refresh() end) end
     elseif event == "AUCTION_HOUSE_SHOW" then
+        ns.HookPrices()   -- if Auctionator wasn't ready at login
         if ns.db and ns.db.autoShow then ns.ToggleWindow(true) end
     end
 end)

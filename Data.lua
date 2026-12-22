@@ -30,7 +30,8 @@ local ZONES = {
 }
 
 -- id: the herb's item ID; skill: Herbalism needed to pick it; node: GatherMate2's node ID for it;
--- zones: where it grows; extra: other herbs its node can give, with the share of nodes that give one (until learned)
+-- zones: where it grows; zoneNames: the same for zones WoW Forever added, whose map ID is looked up (see ns.AddZone);
+-- extra: other herbs its node can give, with the share of nodes that give one (until learned)
 local HERBS = {
     { id = 2447, name = "Peacebloom", skill = 1, node = 401,
       zones = { 1429, 1426, 1438, 1411, 1412, 1420, 1436, 1432, 1439, 1413, 1421 } },
@@ -78,7 +79,11 @@ local HERBS = {
       zones = { 1452, 1449, 1447, 1448, 1428, 1451, 1423, 1422 } },
     { id = 13466, name = "Plaguebloom", skill = 285, node = 428, zones = { 1423, 1422, 1448 } },
     { id = 13467, name = "Icecap", skill = 290, node = 429, zones = { 1452 } },
-    { id = 13468, name = "Black Lotus", skill = 300, node = 431, zones = { 1452, 1428, 1451, 1423 } },
+    { id = 13468, name = "Black Lotus", skill = 300, node = 431, always = true,   -- never a skip
+       zones = { 1452, 1428, 1451, 1423 } },
+    -- new in WoW Forever
+    { id = 248821, name = "Demonsage", skill = 300, node = 4401, zones = {}, zoneNames = { "Mount Hyjal" } },
+    { id = 248823, name = "Marefoil", skill = 300, zones = {}, zoneNames = { "Mount Hyjal" } },
 }
 
 -- herbs that only come out of other herbs' nodes: priced, and counted in the nodes that give them
@@ -88,6 +93,44 @@ local EXTRAS = {
 }
 
 local byItem, byNode = {}, {}
-for _, h in ipairs(HERBS) do byItem[h.id] = h; byNode[h.node] = h end
+for _, h in ipairs(HERBS) do 
+    byItem[h.id] = h
+    if h.node then byNode[h.node] = h end
+end
+
+-- Zones that aren't in the list above, like the ones WoW Forever added: known by their name in a herb's zoneNames, or
+-- because you picked a herb there (force). They have no level range. Returns whether the zone is known now.
+local function AddZone(map, force)
+    if not map then return false end
+    if ZONES[map] then return true end
+    local ok, info
+    if C_Map and C_Map.GetMapInfo then ok, info = pcall(C_Map.GetMapInfo, map) end
+    if not ok or not info or not info.name or info.mapType ~= 3 then return false end   -- 3 = a zone
+    local grows = false
+    for _, h in ipairs(HERBS) do
+        for _, name in ipairs(h.zoneNames or {}) do
+            if name == info.name then h.zones[#h.zones + 1] = map; grows = true end
+        end
+    end
+    if not (grows or force) then return false end
+    ZONES[map] = { info.name }
+    if ns.Invalidate then ns.Invalidate() end
+    return true
+end
+
+-- at login: the added zones on both continents, and every zone you've picked a herb in
+local function FindZones()
+    if C_Map and C_Map.GetMapChildrenInfo then
+        for _, continent in ipairs({ 1414, 1415 }) do
+            local ok, kids = pcall(C_Map.GetMapChildrenInfo, continent, 3)
+            for _, info in ipairs(ok and type(kids) == "table" and kids or {}) do AddZone(info.mapID) end
+        end
+    end
+    for _, zones in pairs(ns.db and ns.db.picked or {}) do
+        for map in pairs(zones) do AddZone(map, true) end
+    end
+end
+
+ns.AddZone, ns.FindZones = AddZone, FindZones
 
 ns.ZONES, ns.HERBS, ns.EXTRAS, ns.HerbByItem, ns.HerbByNode = ZONES, HERBS, EXTRAS, byItem, byNode

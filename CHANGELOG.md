@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH.
 
+## 0.6.4
+
+- The README links to Herb Scout on CurseForge. Nothing changes in the game.
+
 ## 0.6.3
 
 - Herb Scout has its own icon, in the addon list, on its windows and on the minimap button.

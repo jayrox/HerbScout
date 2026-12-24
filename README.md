@@ -4,7 +4,7 @@ A WoW Forever addon that tells you which herbs are worth farming right now, whic
 
 ## Install
 
-Copy this folder to `World of Warcraft\_forever_\Interface\AddOns\HerbScout\`.
+Install it from [CurseForge](https://www.curseforge.com/wow/addons/herb-scout), or copy this folder to `World of Warcraft\_forever_\Interface\AddOns\HerbScout\`.
 
 Every other addon it reads is optional, but the more you have, the more it can tell you:
 

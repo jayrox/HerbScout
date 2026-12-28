@@ -2,6 +2,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH.
 
+## 0.7.0
+
+- **Farming routes.** Ride your loop once while Herb Scout records it, and it's drawn on the minimap and the world map, along the way you actually rode. Pick a herb and its GatherMate2 nodes are ringed: gold on the route, grey off it. New nodes near the route join by themselves. With the Routes addon installed, that draws the line. Click **Routes** on the herb list, or `/herbscout route`.
+
+- **Value per hour in Zones.** Two new columns: how many nodes an hour you find in each zone, and what that's worth, so a zone full of cheaper nodes can beat one with a few good ones. They come from your own farming, after 10 minutes in a zone, and start from the sessions in your history. Click **Avg node** or **Per hour** to sort. How many nodes are known in a zone is now in its tooltip.
+
 ## 0.6.4
 
 - The README links to Herb Scout on CurseForge. Nothing changes in the game.

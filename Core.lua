@@ -15,6 +15,9 @@
 --   Prices.lua    prices (Auctionator), your sales (Auction Ledger), known nodes (GatherMate2), what a node is worth
 --   Gather.lua    learns from what you pick: herbs per node, and the zones you pick them in
 --   Window.lua    the herb list
+--   Route.lua     farming routes: recording the way you ride, and the nodes near it
+--   RouteSend.lua hands them to the Routes addon to draw, when it's installed
+--   RouteMap.lua  draws them on the minimap and the world map; RouteWindow.lua is their panel
 --   Settings.lua  settings window, minimap button, slash commands and start-up
 -- They share the table the game passes to each file (ns). A value that never changes is exported at the end of
 -- the file that makes it and kept as a local by the files after it; one that changes (db) is always read as ns.db.
@@ -66,6 +69,7 @@ end
 -- Saved variables: HerbScoutDB = { settings...,
 --   learned = { [herb item ID] = { nodes = n, items = { [item ID] = count } } },   what nodes gave you
 --   picked  = { [herb item ID] = { [map ID] = n } },                               where you picked them
+--   pace    = { [map ID] = { active = seconds, nodes = n } },                      how fast you find nodes there
 --   chars   = { ["Name-Realm"] = { skill = n, max = n } } }                        each character's Herbalism
 ---------------------------------------------------------------------------
 local function CharKey()
@@ -84,6 +88,7 @@ local function InitDB()
     if db.onlyPickable == nil then db.onlyPickable = true end
     if db.extras == nil then db.extras = true end
     db.sort = db.sort or "node"
+    db.zoneSort = db.zoneSort or "hour"
     db.view = db.view or "here"
     local key = CharKey()
     db.chars[key] = db.chars[key] or {}
@@ -91,9 +96,14 @@ local function InitDB()
 end
 
 ---------------------------------------------------------------------------
--- Herbalism skill: from the professions list where the client has it, else the skills list. nil = not learned
+-- Herbalism skill: from Forever's skill list, else the professions list. nil = not learned
 ---------------------------------------------------------------------------
 local function ReadSkill()
+    if C_SkillInfo and C_SkillInfo.GetSkillLineInfoByID then
+        local ok, s = pcall(C_SkillInfo.GetSkillLineInfoByID, HERBALISM)
+        -- a skill you haven't learned may still come back, with no maximum
+        if ok and s and Plain(s.rank) and (Plain(s.maxRank) or 0) > 0 then return s.rank, s.maxRank end
+    end
     if GetProfessions and GetProfessionInfo then
         local ok, a, b = pcall(GetProfessions)
         if ok then
@@ -101,13 +111,6 @@ local function ReadSkill()
                 local ok2, _, _, rank, max, _, _, line = pcall(GetProfessionInfo, i)
                 if ok2 and line == HERBALISM then return rank, max end
             end
-        end
-    end
-    if GetNumSkillLines and GetSkillLineInfo then
-        local ok, n = pcall(GetNumSkillLines)
-        for i = 1, ok and n or 0 do
-            local ok2, name, header, _, rank, _, _, max = pcall(GetSkillLineInfo, i)
-            if ok2 and not header and name == "Herbalism" then return rank, max end
         end
     end
     return nil

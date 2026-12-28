@@ -110,6 +110,12 @@ local function MovePicks(from, to)
             zones[from] = nil
         end
     end
+    local pace = ns.db and ns.db.pace
+    if pace and pace[from] then   -- the time spent farming there goes along
+        local p = pace[to] or { active = 0, nodes = 0 }
+        p.active, p.nodes = p.active + pace[from].active, p.nodes + pace[from].nodes
+        pace[to], pace[from] = p, nil
+    end
 end
 
 local function GrowsIn(map, zone)
@@ -176,6 +182,6 @@ local function FindZones()
     for map in pairs(picked) do AddZone(map, true) end
 end
 
-ns.KALIMDOR, ns.HYJAL, ns.AddZone, ns.FindZones, ns.NamedZone = KALIMDOR, HYJAL, AddZone, FindZones, NamedZone
+ns.KALIMDOR, ns.HYJAL, ns.AddZone, ns.FindZones, ns.NamedZone, ns.HyjalMap = KALIMDOR, HYJAL, AddZone, FindZones, NamedZone, Hyjal
 
 ns.ZONES, ns.HERBS, ns.EXTRAS, ns.HerbByItem, ns.HerbByNode = ZONES, HERBS, EXTRAS, byItem, byNode

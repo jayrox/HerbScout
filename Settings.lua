@@ -30,7 +30,7 @@ local config
 ns.OpenConfig = function()
     if config then config:SetShown(not config:IsShown()); return end
     config = CreateFrame("Frame", "HerbScoutConfig", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    config:SetSize(300, 356)
+    config:SetSize(300, 384)
     config:SetPoint("CENTER")
     config:SetFrameStrata("DIALOG")
     config:SetMovable(true); config:EnableMouse(true); config:SetClampedToScreen(true)
@@ -97,6 +97,8 @@ ns.OpenConfig = function()
         function(v) ns.db.sessionAuto = v end)
     Check("Auto", "Open with the auction house", -308, function() return ns.db.autoShow end,
         function(v) ns.db.autoShow = v or nil end)
+    Check("UseRoutes", "Draw routes with the Routes addon", -336, function() return ns.db.useRoutes ~= false end,
+        function(v) ns.db.useRoutes = v; ns.SendRoutes() end)
 
     local ver = Text(config, "GameFontNormalSmall")
     ver:SetPoint("BOTTOMRIGHT", -14, 8); ver:SetTextColor(0.5, 0.52, 0.58)
@@ -223,7 +225,8 @@ local function Debug()
     print_("Version " .. tostring(Version()))
     print_("Herbalism: " .. (skill and (skill .. "/" .. tostring(max)) or "not learned"))
     print_("Auctionator: " .. (ns.API() and "yes" or "no") .. ", Auction Ledger: " .. (ns.LedgerReady() and "yes" or "no")
-        .. ", GatherMate2: " .. (ns.GMReady() and "yes" or "no") .. ", TomTom: " .. (TomTom and "yes" or "no"))
+        .. ", GatherMate2: " .. (ns.GMReady() and "yes" or "no") .. ", TomTom: " .. (TomTom and "yes" or "no")
+        .. ", Routes: " .. (ns.RoutesAddon() and "yes" or "no"))
     local priced, nodes, learned = 0, 0, 0
     for _, h in ipairs(ns.HERBS) do
         if ns.Price(h.id) then priced = priced + 1 end
@@ -238,13 +241,13 @@ local function Debug()
 end
 
 StaticPopupDialogs["HERBSCOUT_FORGET"] = {
-    text = "Forget what Herb Scout has learned?\nThe herbs per node and the zones you've picked each herb in are cleared.",
+    text = "Forget what Herb Scout has learned?\nThe herbs per node, the zones you've picked each herb in and your pace in each zone are cleared.",
     button1 = YES or "Yes", button2 = NO or "No",
-    OnAccept = function() wipe(ns.db.learned); wipe(ns.db.picked); ns.Refresh(); print_("Forgotten.") end,
+    OnAccept = function() wipe(ns.db.learned); wipe(ns.db.picked); ns.db.pace = {}; ns.Refresh(); print_("Forgotten.") end,
     timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
 }
 
-local HELP = "/herbscout [show | hide | here | all | zones | session [new] | top | bags | find <herb> | price <herb> | scan | config | forget | debug]"
+local HELP = "/herbscout [show | hide | here | all | zones | session [new] | route [record [herb] | stop | cancel | name <name>] | top | bags | find <herb> | price <herb> | scan | config | forget | debug]"
 
 SLASH_HERBSCOUT1 = "/herbscout"
 SLASH_HERBSCOUT2 = "/herbs"
@@ -264,6 +267,8 @@ SlashCmdList["HERBSCOUT"] = function(input)
     elseif cmd == "session" then
         if rest:lower() == "new" then ns.NewSession(); print_("New session: it starts with your next node.")
         else ns.ToggleSession() end
+    elseif cmd == "route" or cmd == "routes" then
+        ns.RouteCommand(rest)
     elseif cmd == "bags" or cmd == "worth" then
         ns.Invalidate()
         local inv = ns.Inventory()
@@ -307,8 +312,12 @@ frame:SetScript("OnEvent", function(_, event, arg1)
         if not ns.db then ns.InitDB() end
         ns.Skill()
         ns.FindZones()
+        ns.SeedPace()
         ns.BuildWindow()
         ns.BuildSession()
+        ns.BuildRoutes()
+        ns.BuildRouteMaps()
+        ns.StartRoutes()
         ns.UpdateMinimapButton()
         pcall(ns.RegisterOptions)
         ns.HookTooltips()

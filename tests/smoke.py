@@ -43,6 +43,7 @@ local function stub()
     return function(self, ...) return self end end})
 end
 frames = {}
+function stubFrame() return stub() end
 function CreateFrame()
   local f = stub()
   f.SetScript = function(self, ev, fn) local t = rawget(self, '_s'); if not t then t = {}; rawset(self, '_s', t) end; t[ev] = fn end
@@ -50,6 +51,12 @@ function CreateFrame()
   f.RegisterEvent = function(self, ev) local t = rawget(self, '_e'); if not t then t = {}; rawset(self, '_e', t) end; t[ev] = true end
   f.CreateTexture = function() return stub() end
   f.CreateFontString = function() return stub() end
+  f.CreateLine = function()
+    local ln = stub()
+    ln.SetStartPoint = function(self, _, _, x, y) rawset(self, "x1", x); rawset(self, "y1", y) end
+    ln.SetEndPoint = function(self, _, _, x, y) rawset(self, "x2", x); rawset(self, "y2", y) end
+    return ln
+  end
   table.insert(frames, f); return f
 end
 function fire(ev, ...)
@@ -156,7 +163,7 @@ function GetLootSlotInfo(i) return "icon", "name", loot[i].qty end
 function GetLootSourceInfo(i) return loot[i].guid end
 
 local ns = {}
-for _, file in ipairs({ "Core.lua", "Style.lua", "Data.lua", "Prices.lua", "Gather.lua", "Tooltip.lua", "Window.lua", "Session.lua", "Graph.lua", "Settings.lua" }) do
+for _, file in ipairs({ "Core.lua", "Style.lua", "Data.lua", "Prices.lua", "Gather.lua", "Tooltip.lua", "Window.lua", "Session.lua", "Graph.lua", "Route.lua", "RouteSend.lua", "RouteMap.lua", "RouteWindow.lua", "Settings.lua" }) do
   local chunk = assert(loadfile(file))
   chunk("HerbScout", ns)
 end
@@ -170,6 +177,20 @@ fire("PLAYER_LOGIN")
 check("saved variables made", HerbScoutDB ~= nil and HerbScoutDB.chars["Picker-Forever"] ~= nil)
 check("window built", ns.ui ~= nil)
 check("herbalism skill read", ns.char.skill == 150 and ns.char.max == 225)
+do
+  local line = { skillID = 182, name = "Herbalism", rank = 151, maxRank = 225 }
+  local oldProf, asked = GetProfessions, nil
+  GetProfessions = nil
+  C_SkillInfo = { GetSkillLineInfoByID = function(id) asked = id; return line end }
+  local rank, max = ns.Skill()
+  check("herbalism skill from C_SkillInfo", asked == 182 and rank == 151 and max == 225 and ns.char.skill == 151)
+  line = { skillID = 182, name = "Herbalism", rank = 0, maxRank = 0 }
+  check("C_SkillInfo: no maximum is not learned", ns.Skill() == nil)
+  line = nil
+  check("C_SkillInfo: no line is not learned", ns.Skill() == nil)
+  C_SkillInfo, GetProfessions = nil, oldProf
+  check("falls back to the professions list", ns.Skill() == 150)
+end
 
 local KB, LR, FL = ns.HerbByItem[3356], ns.HerbByItem[3357], ns.HerbByItem[3818]
 local kb = ns.Info(KB)
@@ -399,6 +420,7 @@ check("help", sawLine("/herbscout ["))
 
 -- the farming session
 wipe(HerbScoutDB.history); HerbScoutDB.session = nil
+HerbScoutDB.pace = {}
 local function pick(id, qty, extra)
   local g = "GameObject-0-1-2-3-4-" .. now
   loot = { { id = id, qty = qty, guid = g } }
@@ -419,6 +441,8 @@ local value, list = ns.SessionValued(S.items)
 check("session value at today's prices", value == 6 * 5000 + 1 * 3000 + 100000 and list[1].id == 13468)
 check("live clock counts the time since the last node", ns.SessionActive(S, now + 20) == S.active + 20
   and ns.SessionActive(S, now + 1000) == S.active)
+check("pace: a long gap counts as five minutes", HerbScoutDB.pace[1437].nodes == 4
+  and HerbScoutDB.pace[1437].active == ns.SESSION_FIRST + 150 + ns.SESSION_IDLE)
 ns.RefreshSession()
 check("session tiles and card", said(ns.sessionUI.tiles[1].value) == "8" and said(ns.sessionUI.tiles[2].value) == "4"
   and said(ns.sessionUI.cardSub):find("Latest find", 1, true))
@@ -450,6 +474,59 @@ pick(3356, 1)
 check("panel stays closed when set not to show", not ns.sessionUI:IsShown())
 SlashCmdList.HERBSCOUT("session")
 check("/herbscout session", ns.sessionUI:IsShown())
+
+-- value per hour by zone
+do
+  local db, oldZone = HerbScoutDB, zone
+  local function rank(by) ns.Invalidate(); return ns.ZoneRanking(by) end
+  db.pace = {}
+  local r = rank()
+  local rich, poor = r[1], r[#r]
+  check("no pace, no value per hour", rich.hour == nil and rank("hour")[1].map == rich.map)
+  db.pace = { [rich.map] = { active = 599, nodes = 10 } }
+  check("under ten minutes doesn't count yet", rank("hour")[1].hour == nil)
+  local many = math.ceil(rich.avg / poor.avg) * 4
+  db.pace = { [rich.map] = { active = 3600, nodes = 2 }, [poor.map] = { active = 1800, nodes = many } }
+  r = rank("hour")
+  check("many cheap nodes beat a few good ones", r[1].map == poor.map and r[2].map == rich.map and r[1].perHour == many * 2
+    and math.abs(r[1].hour - r[1].avg * many * 2) < 0.01)
+  check("untimed zones follow, by average node", r[3].hour == nil and r[3].avg >= r[4].avg)
+  check("by average node the good ones still lead", rank()[1].map == rich.map)
+  db.zoneSort = "hour"; ns.SetView("zones")
+  check("zones card: best per hour", said(ns.ui.cardTitle) == ns.ZoneName(poor.map) and said(ns.ui.cardSub):find("Best of 2 zones timed", 1, true)
+    and said(ns.ui.cardSub):find("an hour", 1, true))
+  local row; for _, f in ipairs(frames) do local ln = rawget(f, "line"); if ln and ln.area and ln.area.map == poor.map then row = f end end
+  check("zone row: nodes and value per hour", said(row.pace) == tostring(many * 2) and said(row.hour) == ns.Coins(r[1].hour))
+  tipLines = {}; row:GetScript("OnEnter")(row)
+  check("zone tooltip: per hour", tipHas("Worth an hour") and tipHas("30 minutes of farming"))
+  local avgHead; for _, f in ipairs(frames) do if rawget(f, "areaSort") == "node" then avgHead = f end end
+  avgHead:GetScript("OnClick")(avgHead)
+  check("click Avg node to sort by it", db.zoneSort == "node" and said(ns.ui.cardTitle) == ns.ZoneName(rich.map)
+    and said(ns.ui.cardSub):find("a node", 1, true))
+  db.zoneSort = "hour"
+  -- moving between zones: the way there isn't counted
+  db.pace, db.session = {}, nil
+  zone = 1437; now = now + 60; pick(3356, 1)
+  zone = 1416; now = now + 200; pick(3356, 1)
+  now = now + 40; pick(3356, 1)
+  check("pace is kept by zone", db.pace[1437].active == ns.SESSION_FIRST and db.pace[1416].active == ns.SESSION_FIRST + 40
+    and db.pace[1416].nodes == 2)
+  -- the first login: from the sessions kept so far
+  local keep = db.history
+  db.pace, db.session = nil, nil
+  db.history = {
+    { start = 0, finish = 870, active = 900, nodes = 20, zones = { [1437] = 20 } },
+    { start = 0, finish = 1870, active = 900, nodes = 20, zones = { [1437] = 20 } },               -- long gaps in it
+    { start = 0, finish = 1270, active = 900, nodes = 5, zones = { [1451] = 5 } },                 -- just one
+    { start = 0, finish = 870, active = 900, nodes = 20, zones = { [1437] = 10, [1416] = 10 } },   -- two zones
+  }
+  ns.SeedPace()
+  check("pace starts from the history", db.pace[1437].active == 900 and db.pace[1437].nodes == 20 and db.pace[1416] == nil)
+  check("one long gap counts as five minutes", db.pace[1451].active == 900 + ns.SESSION_IDLE - ns.SESSION_FIRST)
+  ns.SeedPace(); check("only once", db.pace[1437].nodes == 20)
+  db.history, zone = keep, oldZone
+  ns.Refresh()
+end
 
 -- Black Lotus is never a skip, and doesn't make the others one
 do
@@ -571,8 +648,10 @@ do  -- Demonsage, in a zone WoW Forever added that isn't on the list
   -- the same found at login, from GatherMate2's maps
   ns.ZONES[9001] = nil; for _, h in ipairs(ns.HERBS) do for k = #h.zones, 1, -1 do if h.zones[k] == 9001 then table.remove(h.zones, k) end end end
   ns.db.picked = { [248821] = { [-1] = 1, [1414] = 2 } }
+  ns.db.pace = { [-1] = { active = 700, nodes = 9 } }
   ns.FindZones()
   check("Hyjal's map found at login", ns.ZONES[9001] ~= nil and ns.ZONES[ns.HYJAL] == nil and ns.db.picked[248821][9001] == 3)
+  check("Hyjal's pace moves along", ns.db.pace[9001].nodes == 9 and ns.db.pace[-1] == nil)
   zone = 1414; check("the name leads to the real map", ns.CurrentZone() == 9001)
   GatherMate2HerbDB = oldGM; C_Map.GetMapInfo = plain
   GetRealZoneText, ns.db.picked = nil, oldPicked
@@ -582,6 +661,162 @@ do  -- Demonsage, in a zone WoW Forever added that isn't on the list
   ns.Refresh()
   C_Map.GetMapInfo, zone, ns.char.skill = oldInfo, oldZone, oldSkill
   prices[248821], prices[248823] = nil, nil; ns.Invalidate()
+end
+
+do  -- farming routes, in a zone of 4000 x 3000 yards
+  local px, py, taxi, gps = 0.5, 0.5, false, true
+  C_Map.GetMapWorldSize = function() return 4000, 3000 end
+  C_Map.GetPlayerMapPosition = function() if gps then return { x = px, y = py } end end
+  UnitOnTaxi = function() return taxi end
+  local recorder
+  for _, f in ipairs(frames) do if rawget(f, "_s") and f:GetScript("OnUpdate") then recorder = recorder or {}; recorder[#recorder + 1] = f end end
+  local function ride(x, y)   -- to a spot, in yards from the top left, 5 yards at a time
+    local fx, fy = px * 4000, py * 3000
+    local n = math.max(1, math.ceil(math.sqrt((x - fx) ^ 2 + (y - fy) ^ 2) / 5))
+    for i = 1, n do px, py = (fx + (x - fx) * i / n) / 4000, (fy + (y - fy) * i / n) / 3000; ns.NoteRoutePoint() end
+  end
+  local function at(x, y) px, py = x / 4000, y / 3000 end
+  local function rings(f) return f.nRings end
+  local function near(a, b, by) return math.abs(a - b) <= (by or 1) end
+
+  zone = 1437; ns.ToggleRoutes(true); clearLines()
+  gps = false; SlashCmdList.HERBSCOUT("route record")
+  check("no recording without a position", not ns.RouteRecording() and sawLine("Can't record")); gps = true
+  SlashCmdList.HERBSCOUT("route stop"); check("stop with nothing recording", sawLine("No route saved"))
+  at(1000, 1000); ns.StartRecording(); SlashCmdList.HERBSCOUT("route stop")
+  check("standing still saves nothing", #ns.RoutesIn(1437) == 0 and sawLine("hardly moved"))
+
+  -- a square loop round Liferoot's node at 1600, 1200, ridden from the top left corner
+  local LR2 = ns.HerbByItem[3357]
+  at(1000, 1150); SlashCmdList.HERBSCOUT("route record liferoot")
+  check("recording for a herb", ns.RouteRecording() and ns.RouteRecording().herb == 3357)
+  check("the recorder notes by itself", (function()
+    local n = #ns.RouteRecording().pts; at(1020, 1150)
+    for _, f in ipairs(recorder) do pcall(f:GetScript("OnUpdate"), f, 0.3) end
+    return #ns.RouteRecording().pts == n + 1 end)())
+  ride(2000, 1150)
+  zone = 1424; ride(2000, 1300); zone = 1437   -- through another zone: nothing noted there
+  check("another zone isn't noted", ns.RouteRecording().map == 1437 and select(2, ns.UnpackPoint(ns.RouteRecording().pts[#ns.RouteRecording().pts])) * 3000 < 1160)
+  ride(2000, 2000); ride(1000, 2000); ride(1000, 1200)
+  ns.RefreshRoutes(); check("panel while recording", said(ns.routeUI.cardTitle) == "Recording" and said(ns.routeUI.record.text) == "Stop")
+  ns.routeUI.record:GetScript("OnClick")(ns.routeUI.record)
+  local r = ns.ShownRoute(1437)
+  check("route saved and shown", r and r.n == 1 and r.herb == 3357 and not ns.RouteRecording())
+  check("closed into a loop", r.loop)
+  check("straight stretches need few points", #r.pts <= 10)
+  local gap = false; for _, p in ipairs(r.pts) do gap = gap or p == 0 end
+  check("a jump breaks the path", gap)
+  check("length in yards", near(ns.RouteGeometry(r, 1437).length, 1000 + 700 + 1000 + 850, 30))
+  local c = ns.RouteNodes(r, 1437)
+  check("node 50 yards away is on the route", c.on == 1 and c.off == 0 and near(c.list[1][1], 1600) and near(c.list[1][2], 1200))
+  check("worth of a lap", near(c.value, ns.Info(LR2).node, 0.01))
+  check("panel: name, herbs with their counts", said(ns.routeUI.cardTitle) == "Route 1: Liferoot" and said(ns.routeUI.tiles[1].value) == "1")
+
+  -- GatherMate2 finds nodes: said once each, on the route or off it
+  local delayed = {}
+  local after = C_Timer.After; C_Timer.After = function(_, fn) delayed[#delayed + 1] = fn end
+  local function settle() local d = delayed; delayed = {}; for _, fn in ipairs(d) do fn() end end
+  clearLines(); GatherMate2HerbDB[1437][3750533300] = 412; ns.NodesChanged(); ns.NodesChanged()
+  check("node messages wait for each other", #delayed == 1); settle()
+  check("a far node is off the route", sawLine("off Route 1") and ns.RouteNodes(r, 1437).off == 1)
+  clearLines(); GatherMate2HerbDB[1437][3000383300] = 412; ns.NodesChanged(); settle()
+  check("a near node joins the route", sawLine("New node on Route 1") and ns.RouteNodes(r, 1437).on == 2)
+  clearLines(); ns.NodesChanged(); GatherMate2HerbDB[1437][3000383300] = nil; GatherMate2HerbDB[1437][3010383300] = 412; settle()
+  check("a node noted again isn't new", not sawLine("New node"))
+  C_Timer.After = after
+
+  -- the minimap: 70 pixels across half of it, 233 yards
+  local mini = ns.routeMini
+  at(1500, 1150); ns.LookMini(true)
+  check("minimap: the line through you, cut at the edge", mini.nLines == 1 and near(mini.lines[1].x1, -68, 0.5) and near(mini.lines[1].x2, 68, 0.5)
+    and near(mini.lines[1].y1, 0, 0.5))
+  check("minimap: only the node close by", rings(mini) == 1)
+  GetMinimapShape = function() return "SQUARE" end
+  at(1100, 1250); ns.LookMini(true)
+  check("square minimap", mini.nLines >= 2); GetMinimapShape = nil
+  GetCVar = function() return "1" end; GetPlayerFacing = function() return math.pi / 2 end   -- facing west: west is up
+  at(1500, 1150); ns.LookMini(true)
+  check("rotating minimap: the road runs up", near(mini.lines[1].x1, 0, 0.5) and near(mini.lines[1].y1, 68, 0.5))
+  GetCVar, GetPlayerFacing = nil, nil
+  at(3500, 2500); ns.LookMini(true); check("minimap: nothing far from the route", mini.nLines == 0 and rings(mini) == 0)
+  local v = mini.nLines; zone = 1453; ns.LookMini(true); check("minimap: nothing in another zone", mini.nLines == 0); zone = 1437
+  check("clipping", ns.ClipCircle(-5, 20, 5, 20, 10) == nil and near(ns.ClipCircle(-50, 0, 50, 0, 10), -10, 0.01)
+    and ns.ClipSquare(20, -5, 20, 5, 10) == nil and near(ns.ClipSquare(-50, 3, 50, 3, 10), -10, 0.01))
+
+  -- the world map
+  local mapID, canvas = 1437, CreateFrame()
+  WorldMapFrame = stubFrame(); WorldMapFrame.GetCanvas = function() return canvas end
+  WorldMapFrame.GetMapID = function() return mapID end
+  ns.BuildRouteMaps()
+  ns.routeWorld.GetWidth = function() return 1000 end; ns.routeWorld.GetHeight = function() return 750 end
+  ns.LookWorld()
+  check("world map: the route and every node of its herb", ns.routeWorld.nLines == #ns.RouteGeometry(r, 1437).segs / 4 and rings(ns.routeWorld) == 3)
+  check("world map: in the right place", near(ns.routeWorld.lines[1].x1, 250, 1) and near(ns.routeWorld.lines[1].y1, -287.5, 1))
+  mapID = 1424; ns.LookWorld(); check("world map: another zone is empty", ns.routeWorld.nLines == 0 and rings(ns.routeWorld) == 0); mapID = 1437
+
+  -- a second one, one way, with a flight in it; carried across a /reload
+  at(500, 500); SlashCmdList.HERBSCOUT("route record"); ride(900, 500)
+  check("the second keeps the herb", ns.RouteRecording().herb == 3357)
+  taxi = true; ride(900, 700); taxi = false
+  local before = #ns.RouteRecording().pts; clearLines(); ns.StartRoutes()
+  check("still recording after a /reload", ns.RouteRecording() == HerbScoutDB.chars["Picker-Forever"].recording and sawLine("Still recording") and #ns.RouteRecording().pts == before)
+  ns.LookWorld(); check("world map: both while recording", ns.routeWorld.nLines > #ns.RouteGeometry(r, 1437).segs / 4)
+  ride(1500, 700); SlashCmdList.HERBSCOUT("route stop")
+  local r2 = ns.ShownRoute(1437)
+  check("one way, shown instead of the first", r2 ~= r and r2.n == 2 and not r2.loop and not r.shown)
+  check("the flight isn't in it", near(ns.RouteGeometry(r2, 1437).length, 1000, 20))
+  SlashCmdList.HERBSCOUT("route name Marsh run"); check("renamed", ns.RouteName(r2) == "Marsh run")
+
+  -- the rows: choose a herb, show, delete
+  local function row(test) for _, f in ipairs(frames) do local ln = rawget(f, "line"); if ln and rawget(f, "_shown") ~= false and test(ln) then return f end end end
+  local every = row(function(ln) return ln.of == r2 and not ln.herb end)
+  tipLines = {}; every:GetScript("OnEnter")(every); check("herb row tooltip", tipHas("On the route"))
+  every:GetScript("OnClick")(every, "LeftButton"); check("every herb", r2.herb == nil and ns.RouteName(r2) == "Marsh run")
+  local first = row(function(ln) return ln.route == r end)
+  tipLines = {}; first:GetScript("OnEnter")(first); check("route row tooltip", tipHas("Loop"))
+  first:GetScript("OnClick")(first, "LeftButton"); check("click shows a route", r.shown and not r2.shown)
+  first = row(function(ln) return ln.route == r end)
+  first:GetScript("OnClick")(first, "LeftButton"); check("click again hides it", ns.ShownRoute(1437) == nil)
+  for _, t in ipairs(ns.routeUI.tiles) do t:GetScript("OnEnter")(t) end
+  StaticPopupDialogs.HERBSCOUT_DELETE_ROUTE.OnAccept(nil, { map = 1437, route = r2 })
+  check("deleted", #ns.RoutesIn(1437) == 1 and ns.RoutesIn(1437)[1] == r)
+  ns.StartRecording(); SlashCmdList.HERBSCOUT("route cancel"); check("cancelled", not ns.RouteRecording() and #ns.RoutesIn(1437) == 1)
+  ns.ApplyLook()
+  ns.ShowRoute(1437, r)
+
+  -- the Routes addon draws it: its tables make an empty entry for any name read, as AceDB's do
+  local function auto(make) return setmetatable({}, { __index = function(t, k) local v = make(); rawset(t, k, v); return v end }) end
+  local function entry() return { route = {}, looped = 1, visible = true, selection = {} } end
+  local draws = 0
+  local R = { db = { global = { routes = auto(function() return auto(entry) end), defaults = { fake_point = -1 } } },
+    getID = function(_, x, y) return math.floor(x * 10000 + 0.5) * 10000 + math.floor(y * 10000 + 0.5) end,
+    options = { args = { routes_group = { args = {} } } }, routekeys = {}, GetAceOptRouteTable = function() return {} end,
+    DrawWorldmapLines = function() draws = draws + 1 end, DrawMinimapLines = function() draws = draws + 1 end }
+  LibStub = function() return { GetAddon = function(_, n, silent) assert(n == "Routes" and silent); return R end } end
+  local own = R.db.global.routes[1437]["Dreamfoil"]; own.route = { 1, 2, 3 }
+  local function theirs(map) return rawget(rawget(R.db.global.routes, map) or {}, "Herb Scout path") end
+  ns.StartRoutes()
+  local e = theirs(1437)
+  check("sent to Routes at login", e and e.herbscout and e.looped == 1 and draws == 2 and near(e.length, 3550, 40))
+  check("its points as Routes writes them", e.route[1] == 25003833 and (function() for _, p in ipairs(e.route) do if p == -1 then return true end end end)())
+  check("not linked to a herb", next(e.selection) == nil and e.db_type == nil)
+  check("listed in Routes' window", R.routekeys[1437]["Herb\255Scout\255path"] == "Herb Scout path")
+  at(1500, 1150); ns.LookMini(true); ns.LookWorld(true)
+  check("our own line steps aside, the rings stay", mini.nLines == 0 and rings(mini) == 1 and ns.routeWorld.nLines == 0 and rings(ns.routeWorld) == 3)
+  ns.StartRecording(); ride(1600, 1150); ns.LookMini(true)
+  check("the recording is still ours to draw", mini.nLines > 0); ns.CancelRecording()
+  e.color = "mine"; ns.ShowRoute(1437, nil)
+  check("hidden: an empty path", #theirs(1437).route == 0); ns.ShowRoute(1437, r)
+  check("shown again, with the colour picked in Routes", #theirs(1437).route > 3 and theirs(1437).color == "mine")
+  HerbScoutDB.useRoutes = false; ns.SendRoutes(); ns.LookMini(true)
+  check("setting off: taken back, our own line returns", theirs(1437) == nil and mini.nLines > 0)
+  HerbScoutDB.useRoutes = nil
+  R.db.global.routes[1437]["Herb Scout path"].route = { 5, 6 }; ns.SendRoutes(); ns.LookMini(true)
+  check("a route of the player's by that name is left alone", #theirs(1437).route == 2 and mini.nLines > 0)
+  R.db.global.routes[1437]["Herb Scout path"] = nil; ns.SendRoutes()
+  ns.DeleteRoute(1437, r)
+  check("deleted: gone from Routes, the player's own still there", theirs(1437) == nil and #own.route == 3 and next(HerbScoutDB.sentTo) == nil)
+  LibStub, WorldMapFrame = nil, nil
 end
 
 -- without any of the optional addons
@@ -609,7 +844,7 @@ do  -- a fresh start without Auction Ledger: no Sells column, and the others clo
   end
   local _, had = sells(1)
   local fresh, from = {}, #frames + 1
-  for _, file in ipairs({ "Core.lua", "Style.lua", "Data.lua", "Prices.lua", "Gather.lua", "Tooltip.lua", "Window.lua", "Session.lua", "Graph.lua", "Settings.lua" }) do
+  for _, file in ipairs({ "Core.lua", "Style.lua", "Data.lua", "Prices.lua", "Gather.lua", "Tooltip.lua", "Window.lua", "Session.lua", "Graph.lua", "Route.lua", "RouteSend.lua", "RouteMap.lua", "RouteWindow.lua", "Settings.lua" }) do
     assert(loadfile(file))("HerbScout", fresh)
   end
   fresh.InitDB(); fresh.Skill(); fresh.BuildWindow()

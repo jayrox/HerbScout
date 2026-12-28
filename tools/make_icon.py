@@ -1,6 +1,6 @@
-"""Generates icon.tga (the addon-list and window icon) and the CurseForge logo. Pure Python, no dependencies.
+"""Generates icon.tga (the addon-list and window icon), ring.tga (round a route's nodes on the maps) and the CurseForge logo. Pure Python, no dependencies.
 
-    python tools/make_icon.py     # writes icon.tga next to the .toc, and media/logo.png (512x512)
+    python tools/make_icon.py     # writes icon.tga and ring.tga next to the .toc, and media/logo.png (512x512)
 
 The same dark tile and amber ring as Quest Mob Tracker's, with a herb in the middle. Drawn on a 64x64 grid.
 """
@@ -79,7 +79,12 @@ def sample(x, y):
     return color
 
 
-def render(size):
+def ring(x, y):
+    """A white ring, coloured by the addon."""
+    return (255, 255, 255) if 23 <= math.hypot(x - GRID / 2, y - GRID / 2) <= 30 else None
+
+
+def render(size, sample=sample):
     k, rows = GRID / size, []
     for py in range(size):
         row = []
@@ -116,5 +121,6 @@ if __name__ == "__main__":
     (root / "media").mkdir(exist_ok=True)
     small = render(64)
     write_tga(root / "icon.tga", small)
+    write_tga(root / "ring.tga", render(32, ring))
     write_png(root / "media" / "logo.png", render(512))
-    print("wrote icon.tga and media/logo.png")
+    print("wrote icon.tga, ring.tga and media/logo.png")

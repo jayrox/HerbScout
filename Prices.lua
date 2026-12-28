@@ -393,10 +393,12 @@ end
 -- Zones: what a node is worth where you are, and which zone is best to farm
 ---------------------------------------------------------------------------
 local zoneCache = {}
+local PACE_MIN = 600   -- seconds of farming in a zone before its nodes and value per hour are shown
 
 -- the herbs you can pick in a zone, best node first:
 --   { herbs = { { info, known, picked, weight, share, rank, ratio } }, avg = what an average node here is worth,
---     best = the best herb's entry, nodes = nodes known here, guess = true when no node here is known yet }
+--     best = the best herb's entry, nodes = nodes known here, guess = true when no node here is known yet,
+--     timed = seconds you've farmed here, perHour = nodes you find an hour, hour = what those are worth }
 -- A herb's weight is how many of its nodes you know here (GatherMate2's plus the ones you picked), plus one when
 -- it's on the starting list; with none known anywhere in the zone, each herb on the list counts the same.
 local function ZoneSummary(map)
@@ -426,6 +428,12 @@ local function ZoneSummary(map)
         if e.info.node then sum, wsum = sum + e.weight * e.info.node, wsum + e.weight end
     end
     if wsum > 0 then s.avg = sum / wsum end
+    local pace = (ns.db.pace or {})[map]
+    s.timed = pace and pace.active or 0
+    if s.timed >= PACE_MIN then
+        s.perHour = pace.nodes * 3600 / s.timed
+        s.hour = s.avg and s.avg * s.perHour
+    end
     local total = 0
     for _, e in ipairs(s.herbs) do total = total + e.weight end
     for _, e in ipairs(s.herbs) do e.share = total > 0 and e.weight / total or 0 end
@@ -452,14 +460,18 @@ local function ZoneSummary(map)
     return s
 end
 
--- every zone with a herb you can pick, by what an average node there is worth
-local function ZoneRanking()
+-- every zone with a herb you can pick, by what an average node there is worth; or (by = "hour") the ones you've timed
+-- by what an hour there is worth, then the rest by their average node
+local function ZoneRanking(by)
     local out = {}
     for map in pairs(ns.ZONES) do
         local s = ZoneSummary(map)
         if s and s.avg then out[#out + 1] = s end
     end
-    table.sort(out, function(a, b) return a.avg > b.avg end)
+    table.sort(out, function(a, b)
+        if by == "hour" and a.hour ~= b.hour then return (a.hour or -1) > (b.hour or -1) end
+        return a.avg > b.avg
+    end)
     return out
 end
 
@@ -508,6 +520,7 @@ ns.PriceDays, ns.PriceHours, ns.HookPrices = PriceDays, PriceHours, HookPrices
 ns.Price, ns.Age, ns.History, ns.Scan, ns.Ledger, ns.LedgerReady = Price, Age, History, Scan, Ledger, LedgerReady
 ns.GMReady, ns.GMCounts, ns.NodeSpots, ns.DecodeCoord, ns.Yield, ns.UnitPrice = GMReady, GMCounts, NodeSpots, DecodeCoord, Yield, UnitPrice
 ns.ZoneSummary, ns.ZoneRanking, ns.RankIn = ZoneSummary, ZoneRanking, RankIn
+ns.PACE_MIN = PACE_MIN
 ns.Inventory, ns.ExtraItems, ns.Quality = Inventory, ExtraItems, Quality
 ns.Info, ns.Zones, ns.List, ns.Invalidate, ns.API, ns.LEARN_AFTER, ns.TREND_DAYS, ns.LEDGER_DAYS =
     Info, Zones, List, Invalidate, API, LEARN_AFTER, TREND_DAYS, LEDGER_DAYS

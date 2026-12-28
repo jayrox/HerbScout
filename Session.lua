@@ -82,6 +82,38 @@ local function EndSession()
     while #ns.db.history > KEEP do table.remove(ns.db.history) end
 end
 
+---------------------------------------------------------------------------
+-- Pace: how fast you find nodes in each zone. HerbScoutDB.pace = { [map] = { active = seconds, nodes } }
+-- Unlike a session's clock, a gap over IDLE counts as IDLE, not as next to nothing: where nodes are far apart, a long
+-- ride to the next one is what the zone costs you. The way in from another zone isn't counted.
+---------------------------------------------------------------------------
+local function PaceAdd(map, active, nodes)
+    if not (map and ns.ZONES[map]) then return end
+    ns.db.pace = ns.db.pace or {}
+    local p = ns.db.pace[map]
+    if not p then p = { active = 0, nodes = 0 }; ns.db.pace[map] = p end
+    p.active, p.nodes = p.active + active, p.nodes + nodes
+end
+
+-- once, at login: start from the sessions already kept. Only those spent in one zone, and with at most one gap over
+-- IDLE in them, as the rest don't say how long each zone took. Each such gap left at least IDLE - FIRST_NODE out of the
+-- session's clock, so less than twice that missing means there was just one, and here it counts as IDLE.
+local function SeedPace()
+    if ns.db.pace then return end
+    ns.db.pace = {}
+    local function Add(s, last)
+        local map = next(s.zones or {})
+        if not map or next(s.zones, map) or not (s.start and last and s.active) then return end
+        local missing, gap = last - s.start + FIRST_NODE - s.active, IDLE - FIRST_NODE
+        if s.zones[map] ~= s.nodes or missing >= 2 * gap then return end
+        if map == ns.KALIMDOR or map == ns.HYJAL then map = ns.HyjalMap() end   -- as FindZones does for the picks
+        PaceAdd(map, s.active + (missing > 0 and gap or 0), s.nodes)
+    end
+    for _, h in ipairs(ns.db.history or {}) do Add(h, h.finish) end
+    if ns.db.session then Add(ns.db.session, ns.db.session.last) end
+    ns.Invalidate()
+end
+
 local function NewSession()
     EndSession()
     if ns.RefreshSession then ns.RefreshSession() end
@@ -101,6 +133,8 @@ local function SessionAdd(node, items, zone)
         s.active = s.active + (gap <= IDLE and gap or FIRST_NODE)
     end
     if s.nodes == 0 then s.active = s.active + FIRST_NODE end
+    PaceAdd(zone, s.last and s.lastZone == zone and math.min(now - s.last, IDLE) or FIRST_NODE, 1)
+    s.lastZone = zone
     s.last = now
     s.nodes = s.nodes + 1
     for id, qty in pairs(items or {}) do s.items[id] = (s.items[id] or 0) + qty end
@@ -379,4 +413,5 @@ end
 ns.ApplySessionLook = function() if ui then Style.ApplyLook(ui) end end
 ns.BuildSession = Build
 ns.SessionAdd, ns.NewSession, ns.EndSession, ns.SessionActive, ns.SessionValued = SessionAdd, NewSession, EndSession, Active, Valued
+ns.SeedPace = SeedPace
 ns.SESSION_IDLE, ns.SESSION_BREAK, ns.SESSION_FIRST = IDLE, BREAK, FIRST_NODE

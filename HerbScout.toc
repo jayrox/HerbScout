@@ -2,9 +2,9 @@
 ## Title: Herb Scout
 ## Notes: Which herbs are worth farming right now, and where they grow. Prices from Auctionator, known nodes from GatherMate2.
 ## Author: Jayrox
-## Version: 0.6.4
+## Version: 0.7.0
 ## IconTexture: Interface\AddOns\HerbScout\icon
-## OptionalDeps: Auctionator, AuctionLedger, GatherMate2, TomTom
+## OptionalDeps: Auctionator, AuctionLedger, GatherMate2, TomTom, Routes
 ## SavedVariables: HerbScoutDB
 ## X-Curse-Project-ID: 1894854
 
@@ -17,4 +17,8 @@ Tooltip.lua
 Window.lua
 Session.lua
 Graph.lua
+Route.lua
+RouteSend.lua
+RouteMap.lua
+RouteWindow.lua
 Settings.lua

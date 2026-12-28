@@ -1,7 +1,7 @@
 -- Herb Scout: the window. Three views:
 --   Here   the herbs you can pick in the zone you're in, best node first: what to go for and what to skip
 --   All    every herb (or every one you can pick) with its price, trend and what a node is worth
---   Zones  every zone by what an average node there is worth to you: where to go
+--   Zones  every zone by what an hour (once you've farmed there) or an average node there is worth to you: where to go
 -- Click a herb for the zones it grows in; click a zone (in Zones) for its herbs.
 
 local _, ns = ...
@@ -10,7 +10,7 @@ local ItemIcon, ItemName, Money, print_, ZoneName = ns.ItemIcon, ns.ItemName, ns
 local Style, ACCENT, LABEL, FAINT, PAD = ns.Style, ns.ACCENT, ns.LABEL, ns.FAINT, ns.PAD
 local Text = Style.Text
 
-local W, ROW_H, MAX_ROWS = 484, 18, 18
+local W, ROW_H, MAX_ROWS = 520, 18, 18
 local TABS_Y = ns.CARD_BOTTOM + 8        -- the views, under the card
 local HEAD_Y = TABS_Y + 18               -- the column headers
 local TOP = HEAD_Y + 16                  -- the first row
@@ -245,6 +245,13 @@ local function AreaTooltip(row, s, anchor)
     local lv = ns.ZONES[s.map]
     if lv and lv[2] then Line("Zone level", lv[2] .. "-" .. lv[3]) end
     Line("An average node here", Money(s.avg))
+    if s.hour then
+        Line("Nodes you find an hour", string.format("%.0f", s.perHour))
+        Line("Worth an hour", Money(s.hour))
+        Note(string.format("From %d minutes of farming here.", s.timed / 60))
+    else
+        Note(string.format("Its value per hour shows once you've farmed here for %d minutes (%d so far).", ns.PACE_MIN / 60, s.timed / 60))
+    end
     if s.guess then
         Note("No nodes known here yet, so every herb that grows here counts the same. Pick some, or let GatherMate2 "
             .. "map them, for a truer number.")
@@ -363,6 +370,10 @@ ns.BuildWindow = function()
     local session = Style.TextButton(ui, "Session", 50, "RIGHT", "The farming session: what this run has given you, per hour, "
         .. "and your past runs.", function() ns.ToggleSession() end)
     session:SetPoint("RIGHT", scan, "LEFT", -8, 0)
+    local routes = Style.TextButton(ui, "Routes", 46, "RIGHT", "Farming routes: ride a loop once to record it, then follow it on "
+        .. "the minimap and the world map, with its nodes marked.", function() ns.ToggleRoutes() end)
+    routes:SetPoint("RIGHT", session, "LEFT", -8, 0)
+    ui.title:SetWidth(W - 246)
 
     Style.Tiles(ui, W, TIPS)
     Style.Card(ui, W)
@@ -371,7 +382,7 @@ ns.BuildWindow = function()
     -- the views, under the card
     for i, v in ipairs({ { "here", "Here", "The herbs in the zone you're in: what to go for and what to skip." },
                          { "all", "All", "Every herb, with its price, trend and what a node is worth." },
-                         { "zones", "Zones", "Every zone by what an average node there is worth to you: where to farm." } }) do
+                         { "zones", "Zones", "Every zone by what an hour or an average node there is worth to you: where to farm." } }) do
         local b = Style.TextButton(ui, v[2], 40, "LEFT", v[3], function() SetView(v[1]) end)
         b:SetPoint("TOPLEFT", PAD + (i - 1) * 46, -TABS_Y)
         b.view = v[1]
@@ -386,12 +397,13 @@ ns.BuildWindow = function()
     -- column headers: click one to sort by it (All view)
     local headRow = CreateFrame("Frame", nil, ui)
     headRow:SetSize(W - PAD * 2, 14); headRow:SetPoint("TOPLEFT", PAD, -HEAD_Y)
-    local function Head(key, label, sortKey, justify, width, point, x)
+    -- (or, with areaSort, in the zone list)
+    local function Head(key, label, sortKey, justify, width, point, x, areaSort)
         local b = CreateFrame("Button", nil, headRow)
         b:SetSize(width, 14); b:SetPoint(point, x, 0)
         b.text = Text(b, "GameFontNormalSmall", justify); b.text:SetAllPoints(); b.text:SetText(label)
         b.text:SetTextColor(LABEL[1], LABEL[2], LABEL[3])
-        b.sortKey = sortKey
+        b.sortKey, b.areaSort = sortKey, areaSort
         if sortKey then
             b:SetScript("OnClick", function()
                 if ns.db.view ~= "all" then return end
@@ -399,13 +411,19 @@ ns.BuildWindow = function()
             end)
             b:SetScript("OnEnter", function(self) if ns.db.view == "all" then self.text:SetTextColor(1, 1, 1) end end)
             b:SetScript("OnLeave", function() ns.RefreshWindow() end)
+        elseif areaSort then
+            b:SetScript("OnClick", function() ns.db.zoneSort = areaSort; scroll = 0; ns.RefreshWindow() end)
+            b:SetScript("OnEnter", function(self) self.text:SetTextColor(1, 1, 1) end)
+            b:SetScript("OnLeave", function() ns.RefreshWindow() end)
         end
         heads[key] = b
     end
     Head("name", "Herb", "name", "LEFT", 150, "LEFT", 0)
     for _, c in ipairs(COLUMNS) do Head(c[1], c[2], c[5], "RIGHT", c[3], "RIGHT", c[4]) end
-    Head("mid", "Best herb", nil, "LEFT", 150, "LEFT", 196)   -- the zone list's own columns
-    Head("avg", "Avg node", nil, "RIGHT", 70, "RIGHT", 0)
+    Head("mid", "Best herb", nil, "LEFT", 118, "LEFT", 176)   -- the zone list's own columns
+    Head("avg", "Avg node", nil, "RIGHT", 62, "RIGHT", -138, "node")
+    Head("pace", "Nodes/hr", nil, "RIGHT", 54, "RIGHT", -70)
+    Head("hour", "Per hour", nil, "RIGHT", 60, "RIGHT", 0, "hour")
 
     for i = 1, MAX_ROWS do
         local row = CreateFrame("Button", nil, ui)
@@ -444,11 +462,13 @@ ns.BuildWindow = function()
         -- a herb's zone: name and levels on the left, what's known there on the right
         row.zone = Text(row); row.zone:SetPoint("LEFT", 30, 0); row.zone:SetWidth(210)
         row.where = Text(row); row.where:SetPoint("RIGHT", 0, 0); row.where:SetWidth(210); row.where:SetJustifyH("RIGHT")
-        -- a zone in the Zones view: name, its best herb and nodes, what an average node is worth
-        row.area = Text(row); row.area:SetPoint("LEFT", 0, 0); row.area:SetWidth(190)
-        row.mid = Text(row); row.mid:SetPoint("LEFT", 196, 0); row.mid:SetWidth(192)
+        -- a zone in the Zones view: name, its best herb, what an average node is worth, nodes and value an hour
+        row.area = Text(row); row.area:SetPoint("LEFT", 0, 0); row.area:SetWidth(172)
+        row.mid = Text(row); row.mid:SetPoint("LEFT", 176, 0); row.mid:SetWidth(118)
         if row.mid.SetWordWrap then row.mid:SetWordWrap(false) end
-        row.avg = Text(row); row.avg:SetPoint("RIGHT", 0, 0); row.avg:SetWidth(70); row.avg:SetJustifyH("RIGHT")
+        row.avg = Text(row); row.avg:SetPoint("RIGHT", -138, 0); row.avg:SetWidth(62); row.avg:SetJustifyH("RIGHT")
+        row.pace = Text(row); row.pace:SetPoint("RIGHT", -70, 0); row.pace:SetWidth(54); row.pace:SetJustifyH("RIGHT")
+        row.hour = Text(row); row.hour:SetPoint("RIGHT", 0, 0); row.hour:SetWidth(60); row.hour:SetJustifyH("RIGHT")
         row:SetScript("OnEnter", function(self)
             local l = self.line
             if not l then return end
@@ -493,7 +513,7 @@ local function AddZoneHerbs(s)
 end
 
 local function AddAreas(n)
-    for k, s in ipairs(ns.ZoneRanking()) do
+    for k, s in ipairs(ns.ZoneRanking(ns.db.zoneSort)) do
         if n and k > n then break end
         lines[#lines + 1] = { area = s }
         if openArea == s.map then AddZoneHerbs(s) end
@@ -505,7 +525,14 @@ end
 local function Build()
     wipe(lines)
     local view, sep = ns.db.view or "here", "  ·  "
-    local ranking = ns.ZoneRanking()
+    local ranking = ns.ZoneRanking(ns.db.zoneSort)
+    -- what the first zone in the list is best at. By the hour it's only the best of the ones you've timed.
+    local function Best(s)
+        if ns.db.zoneSort ~= "hour" or not s.hour then return "Best zone for you", Coins(s.avg) .. " a node" end
+        local timed = 0
+        for _, z in ipairs(ranking) do if z.hour then timed = timed + 1 end end
+        return timed == 1 and "The only zone timed so far" or ("Best of " .. timed .. " zones timed"), Coins(s.hour) .. " an hour"
+    end
     local card
     if not ns.API() then card = { "No prices", "Install Auctionator: without prices there's nothing to rank" }
     elseif not ranking[1] then card = { "No prices yet", "Open the auction house and click Scan" } end
@@ -525,15 +552,16 @@ local function Build()
         end
         AddAreas(10)
         if ranking[1] then
-            card = { "Nothing to pick here", "Best zone for you: " .. ZoneName(ranking[1].map) .. ", "
-                .. Coins(ranking[1].avg) .. " a node" }
+            local what, worth = Best(ranking[1])
+            card = { "Nothing to pick here", what .. ": " .. ZoneName(ranking[1].map) .. ", " .. worth }
         end
         return title, card, true
     elseif view == "zones" then
         AddAreas()
         local s = ranking[1]
         if s then
-            card = { ZoneName(s.map), "Best zone for you: " .. Coins(s.avg) .. " a node" .. (s.best and (sep .. "best herb "
+            local what, worth = Best(s)
+            card = { ZoneName(s.map), what .. ": " .. worth .. (s.best and (sep .. "best herb "
                 .. ItemName(s.best.info.herb.id)) or ""), s.best and s.best.info.herb.id }
         end
         return "Where to farm", card, true
@@ -572,6 +600,7 @@ local function DrawHerb(row, l, areas)
     if areas then   -- under a zone, in the zone list's columns
         row.mid:SetText(GREY .. share .. " of nodes|r")
         row.avg:SetText(Coins(i.node))
+        row.pace:SetText(""); row.hour:SetText("")
         return
     end
     row.cols.price:SetText((i.priceFrom == "ledger" and "~" or "") .. Coins(i.price))
@@ -584,9 +613,10 @@ end
 local function DrawArea(row, s)
     local here = s.map == ns.CurrentZone()
     row.area:SetText((here and GREEN or PLAIN) .. ZoneName(s.map) .. "|r" .. Levels(s.map))
-    row.mid:SetText((s.best and ItemName(s.best.info.herb.id) or "")
-        .. GREY .. (s.guess and "  ·  none known" or ("  ·  " .. s.nodes .. " nodes")) .. "|r")
-    row.avg:SetText(Coins(s.avg))
+    row.mid:SetText((s.guess and GREY or PLAIN) .. (s.best and ItemName(s.best.info.herb.id) or "") .. "|r")
+    row.avg:SetText((s.guess and (GREY .. "?|r ") or "") .. Coins(s.avg))   -- ?: no node known here yet
+    row.pace:SetText(s.perHour and string.format("%.0f", s.perHour) or (GREY .. "-|r"))
+    row.hour:SetText(Coins(s.hour))
 end
 
 -- the tiles: what an average node is worth where you are, how the zone ranks, your Herbalism, what you carry
@@ -622,9 +652,10 @@ ns.RefreshWindow = function()
     heads.skill.text:SetText(view == "all" and "Skill" or "Nodes")
     heads.name.text:SetText(areas and "Zone" or "Herb")
     for _, c in ipairs(COLUMNS) do heads[c[1]]:SetShown(not areas) end
-    heads.mid:SetShown(areas); heads.avg:SetShown(areas)
+    for _, k in ipairs({ "mid", "avg", "pace", "hour" }) do heads[k]:SetShown(areas) end
     for _, b in pairs(heads) do
-        local c = view == "all" and b.sortKey and b.sortKey == ns.db.sort and { 1, 1, 1 } or LABEL
+        local on = view == "all" and b.sortKey and b.sortKey == ns.db.sort or areas and b.areaSort and b.areaSort == ns.db.zoneSort
+        local c = on and { 1, 1, 1 } or LABEL
         b.text:SetTextColor(c[1], c[2], c[3])
     end
     scroll = math.max(0, math.min(scroll, #lines - MAX_ROWS))
@@ -648,6 +679,7 @@ ns.RefreshWindow = function()
             row.area:SetShown(isArea)
             row.mid:SetShown(isArea or (isHerb and areas))
             row.avg:SetShown(isArea or (isHerb and areas))
+            row.pace:SetShown(isArea); row.hour:SetShown(isArea)
             row.sel:SetShown((isHerb and selected == l.info.herb) or (isArea and openArea == l.area.map))
             if l.text then
                 row.zone:SetWidth(W - PAD * 2 - 30); row.zone:SetText(GREY .. l.text .. "|r")
@@ -669,7 +701,7 @@ ns.RefreshWindow = function()
         end
     end
     local hint
-    if areas then hint = "Click a zone for its herbs, Shift-click for its map."
+    if areas then hint = "Click a zone for its herbs, a column to sort. Shift-click: map."
     elseif view == "here" then hint = "Green: go for it. Grey: skip. Shift-click: waypoints."
     else hint = selected and "Click a zone for its map, Shift-click for waypoints."
         or "Click a herb for where it grows, a column to sort." end
